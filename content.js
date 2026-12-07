@@ -1,9 +1,31 @@
 (() => {
   const IS_TOP = window === window.top;
-  const IS_COPOMPLUS = location.hostname.includes('copomplus.vercel.app');
+  const IS_COPOMPLUS =
+    location.hostname.includes('copomplus.vercel.app') ||
+    location.hostname.includes('localhost') ||
+    location.hostname.includes('127.0.0.1');
+
   const STORAGE_KEY_BINDINGS = 'sade_bindings_v5';
+  const STORAGE_KEY_MANUAL_DEBUG = 'sade_manual_debug_v1';
   const STORAGE_KEY_COPOMPLUS_BINDING = 'copomplus_output_selector_v2';
+  const STORAGE_KEY_SEPARATOR = 'c2s_separator';
   const CAPSLOCK = true;
+
+  const SCORE_AUTO = 65;
+
+  const SADE_IFRAME_SELECTORS = [
+    '#iframeContainer',
+    'iframe[name="container"]',
+    'iframe[id="iframeContainer"]'
+  ];
+
+  const PRESET_SEPARATORS = [
+    { label: 'Pipe ( | )', value: ' | ' },
+    { label: 'Hífen ( - )', value: ' - ' },
+    { label: 'Barra ( / )', value: ' / ' },
+    { label: 'Ponto e vírgula ( ; )', value: ' ; ' },
+    { label: 'Bullet ( • )', value: ' • ' }
+  ];
 
   const SADE_FIELDS = [
     { key: 'nome', label: 'NOME' },
@@ -18,72 +40,64 @@
 
   const FIELD_SIGNALS = {
     nome: [
-      /\bnome\s+do\s+solicitante\b/,
-      /\bsolicitante\b/,
-      /\brequerente\b/,
-      /\bcomunicante\b/,
-      /\bdenunciante\b/,
-      /\bnome\b/
+      [/\bnome\s+do\s+solicitante\b/, 95],
+      [/\bsolicitante\b/, 85],
+      [/\brequerente\b/, 80],
+      [/\bcomunicante\b/, 80],
+      [/\bdenunciante\b/, 80],
+      [/\bnome\b/, 65]
     ],
     contato: [
-      /\btelefone\b/,
-      /\bfone\b/,
-      /\bcelular\b/,
-      /\bcontato\b/,
-      /\btel\b/,
-      /\bwhatsapp\b/
+      [/\btelefone\b/, 90],
+      [/\bfone\b/, 85],
+      [/\bcelular\b/, 80],
+      [/\bwhatsapp\b/, 80],
+      [/\btel\b/, 75],
+      [/\bcontato\b/, 65]
     ],
     municipio: [
-      /\bmunicipios?\b/,
-      /\bcidade\b/,
-      /\blocalidade\b/,
-      /\bcomarca\b/,
-      /\bmun\b/
+      [/\bmunicipios?\b/, 95],
+      [/\bcidade\b/, 90],
+      [/\bcomarca\b/, 75],
+      [/\blocalidade\b/, 65],
+      [/\bmun\b/, 65]
     ],
     endereco: [
-      /\blogradouro\b/,
-      /\bendereco\b/,
-      /\brua\b/,
-      /\bavenida\b/,
-      /\bvia\b/
+      [/\blogradouro\b/, 95],
+      [/\brua\b/, 85],
+      [/\bavenida\b/, 85],
+      [/\bendereco\b/, 80],
+      [/\bvia\b/, 55]
     ],
     numero: [
-      /\bnumero\b/,
-      /\bnum\b/,
-      /\bnro\b/,
-      /\bnr\b/
+      [/\bnumero\b/, 95],
+      [/\bnro\b/, 90],
+      [/\bnum\b/, 85],
+      [/\bnr\b/, 85]
     ],
     bairro: [
-      /\bbairro\b/,
-      /\bsetor\b/,
-      /\bdistrito\b/
+      [/\bbairro\b/, 95],
+      [/\bsetor\b/, 75],
+      [/\bdistrito\b/, 65]
     ],
     complemento: [
-      /\bcomplemento\s*(?:e\s*|\/\s*|\-\s*)?referencia\b/,
-      /\bcomplemento\b/,
-      /\bponto\s+de\s+referencia\b/,
-      /\breferencia\b/,
-      /\bcompl\b/,
-      /\bapto?\b/,
-      /\bapartamento\b/,
-      /\bbloco\b/,
-      /\bfundos\b/,
-      /\bsobrado\b/,
-      /\bquadra\b/,
-      /\blote\b/,
-      /\bconjunto\b/,
-      /\bsala\b/,
-      /\bandar\b/,
-      /\bproximidade\b/,
-      /\bref\b/
+      [/\bcomplemento\s*(?:e\s*|\/\s*|\-\s*)?referencia\b/, 98],
+      [/\bcomplemento\b/, 95],
+      [/\bcomplementacao\b/, 90],
+      [/\bponto\s*(?:de\s*)?referencia\b/, 90],
+      [/\bcompl\b/, 85],
+      [/\breferencias?\b/, 80],
+      [/\bapartamento\b/, 75],
+      [/\bapto?\b/, 70],
+      [/\bproximidade\b/, 70]
     ],
     descricao: [
-      /\brelato\b/,
-      /\bdescricao\b/,
-      /\bdetalhamento\b/,
-      /\bnarrativa\b/,
-      /\bhistorico\s+da\s+ocorrencia\b/,
-      /\bocorr[e]ncia\b/
+      [/\brelato\b/, 95],
+      [/\bhistorico\s+da\s+ocorrencia\b/, 95],
+      [/\bocorr[e]ncia\b/, 90],
+      [/\bdescricao\b/, 85],
+      [/\bdetalhamento\b/, 80],
+      [/\bnarrativa\b/, 75]
     ]
   };
 
@@ -96,9 +110,12 @@
     /\bobservacao\b/,
     /\bhistoricos?\b/,
     /\bcomentarios?\b/,
+    /\bcomments?\b/,
     /\bpesquis[ae]s?\b/,
     /\bbuscas?\b/,
     /\bfiltros?\b/,
+    /\bsearch(?:es)?\b/,
+    /\bnotas?\b/,
     /\bdespacho\b/
   ];
 
@@ -109,10 +126,16 @@
   let bindPanelEl = null;
   let quickBarEl = null;
   let bindings = {};
+  let manualDebugInfo = null;
+  let copomplusBinding = '#resultado';
+  let separator = ' | ';
   let copomplusText = '';
   let renderBindingsFn = null;
+  let renderManualDebugFn = null;
   let refreshCopomPlusFn = null;
+  let syncSeparatorUiFn = null;
   let boundDocsForPicker = [];
+  const observedFormDocs = new WeakSet();
 
   function stripLineBreaks(value) {
     return String(value || '')
@@ -124,6 +147,20 @@
   function applyCase(value) {
     const clean = stripLineBreaks(value);
     return CAPSLOCK ? clean.toLocaleUpperCase('pt-BR') : clean;
+  }
+
+  function formatSeparator(rawSep) {
+    const str = String(rawSep ?? ' | ');
+    if (!str.trim()) return ' | ';
+    return ` ${str.trim()} `;
+  }
+
+  function saveSeparator(nextSep) {
+    const formatted = formatSeparator(nextSep);
+    separator = formatted;
+    chrome.storage.local.set({ [STORAGE_KEY_SEPARATOR]: formatted }, () => {
+      if (syncSeparatorUiFn) syncSeparatorUiFn();
+    });
   }
 
   function cleanRedundantRegion(value, isLocationField = false) {
@@ -153,18 +190,49 @@
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
       .replace(/\s+/g, ' ')
-      .trim();
+      .trim()
+      .slice(0, 200);
+  }
+
+  function getFrameDocSafe(fr) {
+    if (!fr) return null;
+    try {
+      const doc = fr.contentDocument;
+      if (!doc || !doc.body) return null;
+      if (doc.URL === 'about:blank' && !doc.body.childNodes.length) return null;
+      return doc;
+    } catch (_) {
+      return null;
+    }
   }
 
   function getAccessibleDocuments(rootDoc = document, frameChain = []) {
     const entries = [{ doc: rootDoc, frameChain }];
-    const frames = Array.from(rootDoc.querySelectorAll('iframe'));
-    for (const fr of frames) {
+    const prioritized = [];
+    const seen = new Set();
+
+    for (const sel of SADE_IFRAME_SELECTORS) {
       try {
-        if (fr.contentDocument && fr.contentDocument.body) {
-          entries.push(...getAccessibleDocuments(fr.contentDocument, [...frameChain, fr]));
+        const el = rootDoc.querySelector(sel);
+        if (el && el.tagName === 'IFRAME' && !seen.has(el)) {
+          prioritized.push(el);
+          seen.add(el);
         }
       } catch (_) {}
+    }
+
+    for (const fr of Array.from(rootDoc.querySelectorAll('iframe'))) {
+      if (!seen.has(fr)) {
+        prioritized.push(fr);
+        seen.add(fr);
+      }
+    }
+
+    for (const fr of prioritized) {
+      const doc = getFrameDocSafe(fr);
+      if (doc) {
+        entries.push(...getAccessibleDocuments(doc, [...frameChain, fr]));
+      }
     }
     return entries;
   }
@@ -239,11 +307,7 @@
     let searchRoot = document;
     for (let i = 0; i < segments.length - 1; i++) {
       const frameEl = searchRoot.querySelector(segments[i]);
-      try {
-        searchRoot = frameEl?.contentDocument || null;
-      } catch (_) {
-        searchRoot = null;
-      }
+      searchRoot = getFrameDocSafe(frameEl);
       if (!searchRoot) return null;
     }
 
@@ -293,6 +357,33 @@
     return stripLineBreaks(el.innerText || el.textContent || '');
   }
 
+  function clearElementValue(el) {
+    if (!el) return false;
+    const win = el.ownerDocument?.defaultView || window;
+    el.focus();
+
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      const proto =
+        el.tagName === 'TEXTAREA'
+          ? win.HTMLTextAreaElement.prototype
+          : win.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(el, '');
+      else el.value = '';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+
+    if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
+      el.textContent = '';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }
+
+    return false;
+  }
+
   function writeElementValue(el, text) {
     if (!el) return false;
     const finalText = applyCase(text);
@@ -305,6 +396,10 @@
           ? win.HTMLTextAreaElement.prototype
           : win.HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(el, '');
+      else el.value = '';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+
       if (setter) setter.call(el, finalText);
       else el.value = finalText;
 
@@ -314,6 +409,8 @@
     }
 
     if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
+      el.textContent = '';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
       el.textContent = finalText;
       el.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
@@ -322,28 +419,47 @@
     return false;
   }
 
+  function autoBindCopomPlusResultado() {
+    if (!IS_COPOMPLUS) return false;
+    const resultadoEl = document.querySelector('#resultado');
+    if (!resultadoEl) return false;
+
+    const desc = getElementDescriptor(resultadoEl, document, []);
+    if (desc && copomplusBinding !== desc) {
+      copomplusBinding = desc;
+      chrome.storage.local.set({ [STORAGE_KEY_COPOMPLUS_BINDING]: desc });
+    }
+    return true;
+  }
+
   function collectFieldSignals(el, doc) {
-    const texts = [];
-    const pushSig = (raw) => {
+    const signals = [];
+    const pushSig = (type, raw) => {
       const norm = normalizeSignal(raw);
-      if (norm && norm.length <= 160) texts.push(norm);
+      if (norm && norm.length <= 200) signals.push([type, norm]);
     };
 
+    const labels = [...(el.labels || [])];
     if (el.id) {
-      pushSig(el.id);
+      pushSig('id', el.id);
       doc.querySelectorAll(`label[for="${CSS.escape(el.id)}"]`).forEach((l) => {
-        pushSig(l.textContent);
+        if (!labels.includes(l)) labels.push(l);
       });
     }
-
     const wrappingLabel = el.closest('label');
-    if (wrappingLabel) pushSig(wrappingLabel.textContent);
+    if (wrappingLabel && !labels.includes(wrappingLabel)) labels.push(wrappingLabel);
+
+    for (const label of labels) {
+      const copy = label.cloneNode(true);
+      copy.querySelectorAll('input,textarea,select,button').forEach((n) => n.remove());
+      pushSig('label', copy.textContent);
+    }
 
     const labelledBy = el.getAttribute('aria-labelledby');
     if (labelledBy) {
       labelledBy.split(/\s+/).forEach((refId) => {
         const refEl = doc.getElementById(refId);
-        if (refEl) pushSig(refEl.textContent);
+        if (refEl) pushSig('aria-labelledby', refEl.textContent);
       });
     }
 
@@ -359,39 +475,48 @@
       'data-label'
     ].forEach((attr) => {
       const val = el.getAttribute(attr);
-      if (val) pushSig(val);
+      if (val) pushSig(attr, val);
     });
 
     if (el.tagName === 'SELECT' && el.options?.length > 0 && !el.options[0].value) {
-      pushSig(el.options[0].text);
+      pushSig('select-placeholder', el.options[0].text);
+    }
+
+    const td = el.closest('td,th');
+    if (td?.previousElementSibling) {
+      const prevCell = td.previousElementSibling;
+      if (
+        (prevCell.tagName === 'TD' || prevCell.tagName === 'TH') &&
+        !prevCell.querySelector('input,textarea,select')
+      ) {
+        pushSig('table-cell', prevCell.textContent);
+      }
+    }
+
+    const prevSib = el.previousElementSibling;
+    if (prevSib && ['LABEL', 'SPAN', 'DIV', 'STRONG'].includes(prevSib.tagName)) {
+      pushSig('prev-sibling', prevSib.textContent);
     }
 
     const parent = el.parentElement;
     if (parent) {
       const clone = parent.cloneNode(true);
       clone.querySelectorAll('input,textarea,select,button,script,style,ul,ol').forEach((n) => n.remove());
-      pushSig(clone.textContent);
+      pushSig('parent-text', clone.textContent);
 
       if (parent.previousElementSibling) {
         const prevTag = parent.previousElementSibling.tagName;
-        if (['LABEL', 'SPAN', 'DIV', 'TH', 'TD', 'P', 'STRONG'].includes(prevTag)) {
-          pushSig(parent.previousElementSibling.textContent);
+        if (
+          ['LABEL', 'SPAN', 'DIV', 'TH', 'TD', 'P', 'STRONG'].includes(prevTag) &&
+          !parent.previousElementSibling.querySelector('input,textarea,select')
+        ) {
+          pushSig('parent-prev-sibling', parent.previousElementSibling.textContent);
         }
       }
     }
 
-    const prevSib = el.previousElementSibling;
-    if (prevSib && ['LABEL', 'SPAN', 'DIV', 'STRONG'].includes(prevSib.tagName)) {
-      pushSig(prevSib.textContent);
-    }
-
-    const td = el.closest('td,th');
-    if (td?.previousElementSibling) {
-      pushSig(td.previousElementSibling.textContent);
-    }
-
     const group = el.closest(
-      '.form-group, .field, .p-field, .mat-form-field, .input-group, [class*="col-"], [class*="field"]'
+      '.form-group, .field, .p-field, .mat-form-field, .input-group, [class*="col-"], [class*="field"], [class*="form"]'
     );
     if (group) {
       const groupControls = group.querySelectorAll(
@@ -399,16 +524,121 @@
       );
       if (groupControls.length === 1) {
         group.querySelectorAll('label, mat-label, .control-label, .form-label, span, div').forEach((lbl) => {
-          if (lbl.children.length === 0) pushSig(lbl.textContent);
+          if (lbl.children.length === 0) pushSig('group-text', lbl.textContent);
         });
       }
     }
 
-    return texts;
+    return signals;
+  }
+
+  function scoreElementForField(el, fieldKey, doc) {
+    const patterns = FIELD_SIGNALS[fieldKey];
+    if (!patterns) return { score: 0, source: '' };
+
+    const signals = collectFieldSignals(el, doc);
+    if (!signals.length) return { score: 0, source: '' };
+
+    if (fieldKey === 'descricao') {
+      if (signals.some(([, txt]) => DESCRICAO_EXCLUSIONS.some((rx) => rx.test(txt)))) {
+        return { score: 0, source: '' };
+      }
+    }
+
+    if (fieldKey === 'numero') {
+      if (signals.some(([, txt]) => NUMERO_EXCLUSIONS.some((rx) => rx.test(txt)))) {
+        return { score: 0, source: '' };
+      }
+    }
+
+    let best = 0;
+    let bestSource = '';
+
+    for (const [signalType, signalText] of signals) {
+      for (const [pattern, baseScore] of patterns) {
+        if (pattern.test(signalText)) {
+          let modifier = 0;
+          if (['label', 'aria-label', 'aria-labelledby'].includes(signalType)) modifier = 5;
+          else if (['parent-text', 'group-text', 'parent-prev-sibling'].includes(signalType)) modifier = -10;
+          const score = Math.min(100, Math.max(0, baseScore + modifier));
+          if (score > best) {
+            best = score;
+            bestSource = `${signalType}:${signalText.slice(0, 45)}`;
+          }
+        }
+      }
+    }
+
+    return { score: best, source: bestSource };
+  }
+
+  function extractElementDiagnostics(el, doc, descriptor, fieldKey, fieldLabel) {
+    if (!el) return null;
+    const signals = collectFieldSignals(el, doc);
+    const parent = el.parentElement;
+
+    const attrs = Array.from(el.attributes || [])
+      .filter((a) => !/^value$/i.test(a.name))
+      .map((a) => `${a.name}="${String(a.value).slice(0, 80)}"`)
+      .join(' ');
+    const openTag = `<${el.tagName.toLowerCase()}${attrs ? ' ' + attrs : ''}>`;
+
+    let framePath = '';
+    try {
+      const u = new URL(doc.URL);
+      framePath = u.pathname;
+    } catch (_) {
+      framePath = String(doc.URL || '').slice(0, 120);
+    }
+
+    return {
+      campo: `${fieldLabel} (${fieldKey})`,
+      framePath,
+      descriptor,
+      openTag,
+      tag: el.tagName,
+      type: el.type || '',
+      id: el.id || '',
+      name: el.getAttribute('name') || '',
+      placeholder: el.getAttribute('placeholder') || '',
+      ariaLabel: el.getAttribute('aria-label') || '',
+      title: el.getAttribute('title') || '',
+      className: typeof el.className === 'string' ? el.className : '',
+      parent: parent
+        ? `${parent.tagName.toLowerCase()}${parent.id ? '#' + parent.id : ''}${
+            typeof parent.className === 'string' && parent.className.trim()
+              ? '.' + parent.className.trim().split(/\s+/).slice(0, 3).join('.')
+              : ''
+          }`
+        : '',
+      signals: signals.slice(0, 12).map(([t, v]) => `${t}: "${v}"`),
+      capturadoEm: new Date().toLocaleTimeString('pt-BR')
+    };
+  }
+
+  function formatManualDebugText(info) {
+    if (!info) {
+      return 'Nenhum vínculo manual capturado. Clique em "Vinc"/"Alt" (ex.: COMPLEMENTO/REFERENCIA) e clique no campo.';
+    }
+    return [
+      `CAMPO: ${info.campo} | FRAME: ${info.framePath || '(top)'}`,
+      `SELETOR: ${info.descriptor}`,
+      `TAG: ${info.openTag}`,
+      `ID: ${info.id || '-'} | NAME: ${info.name || '-'} | TYPE: ${info.type || '-'}`,
+      `PLACEHOLDER: ${info.placeholder || '-'} | ARIA: ${info.ariaLabel || '-'} | PAI: ${info.parent || '-'}`,
+      `SINAIS: ${info.signals?.length ? info.signals.join(' ; ') : '(nenhum)'}`
+    ].join('\n');
   }
 
   function autoDetectSadeFields() {
     let mapped = 0;
+
+    for (const key of Object.keys(bindings)) {
+      if (bindings[key] && !queryElementByDescriptor(bindings[key])) {
+        delete bindings[key];
+      }
+    }
+
     const usedEls = new Set(
       Object.values(bindings)
         .map((d) => queryElementByDescriptor(d))
@@ -427,42 +657,43 @@
       '[role="combobox"]'
     ].join(', ');
 
+    const allControls = [];
     for (const { doc, frameChain } of docs) {
       const controls = Array.from(doc.querySelectorAll(controlSelector)).filter((el) => !el.disabled);
+      for (const el of controls) {
+        allControls.push({ el, doc, frameChain });
+      }
+    }
 
-      for (const field of SADE_FIELDS) {
-        if (bindings[field.key]) continue;
-        const patterns = FIELD_SIGNALS[field.key] || [];
+    const orderedFields = [
+      ...SADE_FIELDS.filter((f) => f.key === 'descricao'),
+      ...SADE_FIELDS.filter((f) => f.key !== 'descricao')
+    ];
 
-        for (const el of controls) {
-          if (usedEls.has(el)) continue;
-          if (field.key === 'descricao' && el.tagName !== 'TEXTAREA' && !el.isContentEditable) {
-            continue;
-          }
+    for (const field of orderedFields) {
+      if (bindings[field.key]) continue;
 
-          const signals = collectFieldSignals(el, doc);
-          if (!signals.length) continue;
+      const candidates = [];
+      for (const item of allControls) {
+        const { el, doc } = item;
+        if (usedEls.has(el)) continue;
+        if (field.key === 'descricao' && el.tagName !== 'TEXTAREA' && !el.isContentEditable) {
+          continue;
+        }
+        const { score, source } = scoreElementForField(el, field.key, doc);
+        if (score >= SCORE_AUTO) {
+          candidates.push({ ...item, score, source });
+        }
+      }
 
-          if (field.key === 'descricao') {
-            const excluded = signals.some((t) => DESCRICAO_EXCLUSIONS.some((rx) => rx.test(t)));
-            if (excluded) continue;
-          }
-
-          if (field.key === 'numero') {
-            const excluded = signals.some((t) => NUMERO_EXCLUSIONS.some((rx) => rx.test(t)));
-            if (excluded) continue;
-          }
-
-          const matched = signals.some((t) => patterns.some((rx) => rx.test(t)));
-          if (matched) {
-            const desc = getElementDescriptor(el, doc, frameChain);
-            if (desc) {
-              bindings[field.key] = desc;
-              usedEls.add(el);
-              mapped += 1;
-              break;
-            }
-          }
+      candidates.sort((a, b) => b.score - a.score);
+      if (candidates.length > 0) {
+        const best = candidates[0];
+        const desc = getElementDescriptor(best.el, best.doc, best.frameChain);
+        if (desc) {
+          bindings[field.key] = desc;
+          usedEls.add(best.el);
+          mapped += 1;
         }
       }
     }
@@ -471,6 +702,8 @@
       chrome.storage.local.set({ [STORAGE_KEY_BINDINGS]: bindings }, () => {
         if (renderBindingsFn) renderBindingsFn();
       });
+    } else if (renderBindingsFn) {
+      renderBindingsFn();
     }
     return mapped;
   }
@@ -545,7 +778,7 @@
           showToast('Não foi possível identificar o campo.');
           return;
         }
-        cb(lbl, descriptor, target);
+        cb(lbl, descriptor, target, doc);
       };
 
       doc.addEventListener('pointerover', onMove, true);
@@ -628,61 +861,113 @@
     shadowRoot = hostEl.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
     style.textContent = `
-      * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+      * { box-sizing: border-box; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
       #quick-bar {
-        position: fixed; bottom: 12px; right: 12px; width: 232px;
-        background: #0f172a; color: #f8fafc; border-radius: 6px;
-        box-shadow: 0 6px 18px rgba(0,0,0,0.45); font-size: 11px;
-        z-index: 2147483647; border: 1px solid #334155; padding: 6px;
-        display: none; flex-direction: column; gap: 4px; pointer-events: auto;
+        position: fixed; bottom: 10px; right: 10px;
+        max-width: calc(100vw - 20px);
+        background: #0b1120; color: #f8fafc; border-radius: 9px;
+        box-shadow: 0 10px 24px rgba(2, 6, 23, 0.65); font-size: 11px;
+        z-index: 2147483647; border: 1px solid rgba(148, 163, 184, 0.24);
+        padding: 6px 8px; display: none; flex-direction: row; flex-wrap: wrap;
+        align-items: center; gap: 6px; pointer-events: auto;
       }
       #quick-top {
-        display: flex; justify-content: space-between; align-items: center;
-        font-weight: 600; color: #e2e8f0; cursor: grab; padding: 0 2px;
-        user-select: none; touch-action: none;
+        display: flex; align-items: center; gap: 6px;
+        font-weight: 700; color: #f1f5f9; cursor: grab; padding: 0 2px;
+        user-select: none; touch-action: none; letter-spacing: 0.02em;
+        white-space: nowrap;
       }
       #quick-top:active { cursor: grabbing; }
       #bind-panel {
-        position: fixed; bottom: 12px; right: 12px; width: 245px;
-        background: #0f172a; color: #f8fafc; border-radius: 6px;
-        box-shadow: 0 6px 18px rgba(0,0,0,0.45); font-size: 11px;
-        z-index: 2147483647; border: 1px solid #334155; overflow: hidden;
-        display: none; pointer-events: auto;
+        position: fixed; bottom: 10px; right: 10px;
+        width: min(740px, calc(100vw - 20px));
+        max-height: calc(100vh - 24px);
+        background: #0b1120; color: #f8fafc; border-radius: 9px;
+        box-shadow: 0 10px 24px rgba(2, 6, 23, 0.65); font-size: 11px;
+        z-index: 2147483647; border: 1px solid rgba(148, 163, 184, 0.24);
+        overflow: hidden; display: none; pointer-events: auto;
       }
       #bind-header {
-        display: flex; justify-content: space-between; align-items: center;
-        padding: 5px 8px; background: #1e293b; font-weight: 600;
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        padding: 5px 10px; background: #111827; font-weight: 700;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.16);
         cursor: grab; user-select: none; touch-action: none;
       }
       #bind-header:active { cursor: grabbing; }
+      .header-actions {
+        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      }
       #bind-body {
-        padding: 6px; display: flex; flex-direction: column; gap: 4px;
-        max-height: 65vh; overflow-y: auto;
+        padding: 7px 8px; display: flex; flex-direction: column; gap: 6px;
+        overflow-y: auto; max-height: calc(100vh - 60px);
+      }
+      .top-toolbar {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      }
+      .fields-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(162px, 1fr));
+        gap: 4px 8px;
+        border-top: 1px solid rgba(148, 163, 184, 0.16);
+        padding-top: 6px;
       }
       button {
-        border: none; border-radius: 4px; padding: 4px 6px; color: #fff;
-        cursor: pointer; font-size: 10px; font-weight: 600; line-height: 1.2;
+        border: none; border-radius: 6px; padding: 5px 8px; color: #fff;
+        cursor: pointer; font-size: 10px; font-weight: 700; line-height: 1.15;
+        white-space: nowrap; transition: filter 0.15s ease, transform 0.08s ease;
       }
-      button:hover { opacity: 0.92; }
+      button:hover { filter: brightness(1.08); }
+      button:active { transform: scale(0.99); }
+      select, input.sep-input {
+        background: #0f172a; color: #f8fafc; border: 1px solid #334155;
+        border-radius: 5px; padding: 3px 6px; font-size: 10px; outline: none;
+      }
+      select:focus, input.sep-input:focus { border-color: #38bdf8; }
+      .sep-box {
+        display: flex; flex-direction: row; align-items: center; gap: 5px;
+        background: #111827; padding: 4px 7px; border-radius: 6px;
+        border: 1px solid rgba(148, 163, 184, 0.14);
+      }
       .row {
         display: flex; justify-content: space-between; align-items: center; gap: 4px;
+        background: #111827; padding: 3px 6px; border-radius: 5px;
+        border: 1px solid rgba(148, 163, 184, 0.1);
       }
       .field-label {
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px;
       }
-      .btn-sm { padding: 2px 5px; font-size: 10px; flex-shrink: 0; }
+      .btn-sm { padding: 2px 6px; font-size: 9.5px; flex-shrink: 0; border-radius: 4px; }
       .close-btn {
-        background: transparent; color: #cbd5e1; padding: 0 3px; font-size: 13px; line-height: 1;
+        background: transparent; color: #94a3b8; padding: 0 4px; font-size: 14px; line-height: 1;
       }
+      .close-btn:hover { color: #f8fafc; }
       .cp-preview {
-        background: #1e293b; padding: 4px 6px; border-radius: 4px;
+        background: #111827; padding: 4px 8px; border-radius: 6px;
+        border: 1px solid rgba(148, 163, 184, 0.14);
         font-size: 10px; color: #cbd5e1; white-space: nowrap;
-        overflow: hidden; text-overflow: ellipsis;
+        overflow: hidden; text-overflow: ellipsis; max-width: 240px;
+      }
+      .debug-box {
+        display: flex; flex-direction: column; gap: 4px;
+        background: #0f172a; padding: 5px 7px; border-radius: 6px;
+        border: 1px solid rgba(56, 189, 248, 0.3);
+      }
+      .debug-header {
+        display: flex; justify-content: space-between; align-items: center; gap: 6px;
+        font-size: 10px; font-weight: 700; color: #38bdf8;
+      }
+      .debug-output {
+        width: 100%; height: 64px; min-height: 52px; max-height: 110px; resize: vertical;
+        background: #020617; color: #e2e8f0; border: 1px solid #1e293b;
+        border-radius: 5px; padding: 4px 6px; font-size: 9.5px; line-height: 1.3;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        outline: none; user-select: text;
       }
       #toast {
-        position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
-        background: #111827; color: #fff; padding: 6px 12px; border-radius: 5px;
-        font-size: 11px; z-index: 2147483647; box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+        position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+        background: #0b1120; color: #f8fafc; padding: 7px 14px; border-radius: 8px;
+        border: 1px solid rgba(148, 163, 184, 0.25); font-size: 11px; font-weight: 600;
+        z-index: 2147483647; box-shadow: 0 8px 20px rgba(0,0,0,0.45);
         display: none; pointer-events: auto;
       }
     `;
@@ -715,16 +1000,89 @@
     return btn;
   }
 
-  function readCopomPlusOutputElement() {
-    return new Promise((resolve) => {
-      chrome.storage.local.get(STORAGE_KEY_COPOMPLUS_BINDING, (res) => {
-        const boundDesc = res[STORAGE_KEY_COPOMPLUS_BINDING];
-        const el =
-          (boundDesc && queryElementByDescriptor(boundDesc)) ||
-          document.querySelector('#resultado, [id*="resultado"], textarea, [contenteditable="true"]');
-        resolve(el ? readElementValue(el) : '');
-      });
+  function buildSeparatorControl() {
+    const box = document.createElement('div');
+    box.className = 'sep-box';
+
+    const lbl = document.createElement('span');
+    lbl.style.color = '#94a3b8';
+    lbl.style.fontSize = '9.5px';
+    lbl.style.fontWeight = '600';
+    lbl.style.whiteSpace = 'nowrap';
+    lbl.textContent = 'Sep:';
+
+    const select = document.createElement('select');
+    PRESET_SEPARATORS.forEach((opt) => {
+      const o = document.createElement('option');
+      o.value = opt.value;
+      o.textContent = opt.label;
+      select.appendChild(o);
     });
+    const customOpt = document.createElement('option');
+    customOpt.value = '__custom__';
+    customOpt.textContent = 'Custom...';
+    select.appendChild(customOpt);
+
+    const customInput = document.createElement('input');
+    customInput.type = 'text';
+    customInput.className = 'sep-input';
+    customInput.placeholder = '- / ;';
+    customInput.style.width = '54px';
+    customInput.maxLength = 12;
+
+    const refreshUi = () => {
+      const matched = PRESET_SEPARATORS.find((p) => p.value === separator);
+      if (matched) {
+        select.value = matched.value;
+        customInput.style.display = 'none';
+      } else {
+        select.value = '__custom__';
+        customInput.style.display = 'inline-block';
+        customInput.value = separator.trim();
+      }
+    };
+
+    select.addEventListener('change', () => {
+      if (select.value === '__custom__') {
+        customInput.style.display = 'inline-block';
+        customInput.focus();
+      } else {
+        customInput.style.display = 'none';
+        saveSeparator(select.value);
+        showToast(`Separador: "${select.value.trim()}"`);
+      }
+    });
+
+    customInput.addEventListener('change', () => {
+      saveSeparator(customInput.value);
+      showToast(`Separador: "${formatSeparator(customInput.value).trim()}"`);
+    });
+
+    customInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveSeparator(customInput.value);
+        showToast(`Separador: "${formatSeparator(customInput.value).trim()}"`);
+      }
+    });
+
+    const prevSync = syncSeparatorUiFn;
+    syncSeparatorUiFn = () => {
+      if (prevSync) prevSync();
+      refreshUi();
+    };
+
+    refreshUi();
+    box.append(lbl, select, customInput);
+    return box;
+  }
+
+  function readCopomPlusOutputElement() {
+    const boundDesc = copomplusBinding || '#resultado';
+    const el =
+      queryElementByDescriptor(boundDesc) ||
+      document.querySelector('#resultado, [id*="resultado"], textarea, [contenteditable="true"]');
+    return el ? readElementValue(el) : '';
   }
 
   function saveCopomPlusTextIfChanged(rawText) {
@@ -738,17 +1096,31 @@
 
   function syncCopomPlusIfPresent() {
     if (!IS_COPOMPLUS) return;
-    readCopomPlusOutputElement().then((text) => {
-      if (text) saveCopomPlusTextIfChanged(text);
+    autoBindCopomPlusResultado();
+    const text = readCopomPlusOutputElement();
+    if (text) saveCopomPlusTextIfChanged(text);
+  }
+
+  function getLatestCopomPlusText() {
+    return new Promise((resolve) => {
+      chrome.storage.local.get('copomplusPayload', (res) => {
+        const stored = stripLineBreaks(res.copomplusPayload?.text || '');
+        if (stored) {
+          copomplusText = stored;
+          resolve(stored);
+          return;
+        }
+        resolve(stripLineBreaks(copomplusText || ''));
+      });
     });
   }
 
-  function formatDescricaoFinal(includeCopomPlus = true) {
+  function buildFormattedParts(includeCopomPlus = true, latestCpText = '') {
     const getVal = (k, isLocation = false) => {
       if (!bindings[k]) return '';
       const el = queryElementByDescriptor(bindings[k]);
       if (!el) return '';
-      return cleanRedundantRegion(readElementValue(el), isLocation);
+      return applyCase(cleanRedundantRegion(readElementValue(el), isLocation));
     };
 
     const parts = [
@@ -762,14 +1134,33 @@
     ].filter(Boolean);
 
     if (includeCopomPlus) {
-      const cp = cleanRedundantRegion(copomplusText, false);
+      const cp = applyCase(cleanRedundantRegion(latestCpText, false));
       if (cp) parts.push(cp);
     }
 
-    return applyCase(parts.join(' | '));
+    return parts;
   }
 
-  function transferToDescricao(includeCopomPlus = true) {
+  function escapeRegExp(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function prependWithoutDuplicateBlock(existingRaw, sadeParts, sep) {
+    const sadeBlock = sadeParts.join(sep).trim();
+    const cleanedExisting = applyCase(existingRaw || '');
+    if (!sadeBlock) return cleanedExisting;
+    if (!cleanedExisting) return sadeBlock;
+
+    const sepTrim = escapeRegExp(sep.trim());
+    const alreadyAtStartRx = new RegExp(`^${escapeRegExp(sadeBlock)}(?:\\s*${sepTrim}\\s*|$)`, 'i');
+    if (alreadyAtStartRx.test(cleanedExisting)) {
+      return cleanedExisting;
+    }
+
+    return applyCase(`${sadeBlock}${sep}${cleanedExisting}`);
+  }
+
+  async function transferToDescricao(includeCopomPlus = true) {
     autoDetectSadeFields();
 
     const descEl = bindings.descricao ? queryElementByDescriptor(bindings.descricao) : null;
@@ -778,33 +1169,24 @@
       return;
     }
 
-    const sadeAndPayload = formatDescricaoFinal(includeCopomPlus);
-    if (!sadeAndPayload) {
+    const latestCp = includeCopomPlus ? await getLatestCopomPlusText() : '';
+    const newParts = buildFormattedParts(includeCopomPlus, latestCp);
+    if (!newParts.length) {
       showToast('Nenhum dado para colar.');
       return;
     }
 
-    let finalOutput = sadeAndPayload;
+    const sep = formatSeparator(separator);
+    const savedExistingText = readElementValue(descEl);
 
-    if (!includeCopomPlus) {
-      const existingText = applyCase(readElementValue(descEl));
-      if (existingText && !existingText.startsWith(sadeAndPayload)) {
-        finalOutput = applyCase(`${sadeAndPayload} | ${existingText}`);
-      } else if (existingText) {
-        finalOutput = existingText;
-      }
-    }
+    const finalOutput = includeCopomPlus
+      ? applyCase(newParts.join(sep).trim())
+      : prependWithoutDuplicateBlock(savedExistingText, newParts, sep);
 
+    clearElementValue(descEl);
     writeElementValue(descEl, finalOutput);
-    showToast(includeCopomPlus ? 'Colado SADE + CopomPlus!' : 'Adicionado ao início da DESCRIÇÃO!');
-  }
 
-  function clearCopomPlusText() {
-    chrome.runtime.sendMessage({ type: 'CLEAR_COPOMPLUS_TEXT' }, () => {
-      copomplusText = '';
-      if (refreshCopomPlusFn) refreshCopomPlusFn();
-      showToast('CopomPlus limpo.');
-    });
+    showToast(includeCopomPlus ? 'Colado SADE + CopomPlus!' : 'Colado SÓ SADE antes do texto!');
   }
 
   function buildQuickBar() {
@@ -817,14 +1199,8 @@
     const top = document.createElement('div');
     top.id = 'quick-top';
     const titleSpan = document.createElement('span');
-    titleSpan.textContent = 'copomplus-to-sade';
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'close-btn';
-    closeBtn.textContent = '×';
-    closeBtn.addEventListener('click', () => {
-      quickBarEl.style.display = 'none';
-    });
-    top.append(titleSpan, closeBtn);
+    titleSpan.textContent = 'COPOMPLUS → SADE';
+    top.append(titleSpan);
 
     const cpPreview = document.createElement('div');
     cpPreview.className = 'cp-preview';
@@ -832,26 +1208,71 @@
     refreshCopomPlusFn = () => {
       const clean = applyCase(cleanRedundantRegion(copomplusText, false));
       if (clean) {
-        cpPreview.innerHTML = `<strong style="color:#4ade80;">CP:</strong> ${clean.slice(0, 42)}${clean.length > 42 ? '…' : ''}`;
+        cpPreview.innerHTML = `<strong style="color:#4ade80;">#RESULTADO:</strong> ${clean.slice(0, 34)}${clean.length > 34 ? '…' : ''}`;
       } else {
-        cpPreview.innerHTML = `<span style="color:#94a3b8;">CP: vazio</span>`;
+        cpPreview.innerHTML = `<span style="color:#94a3b8;">#RESULTADO: aguardando...</span>`;
       }
     };
 
-    const btnPasteWithCp = makeBtn('COLAR SADE + COPOMPLUS', '#16a34a');
+    const sepControl = buildSeparatorControl();
+
+    const btnPasteWithCp = makeBtn('COLAR SADE + CP', '#16a34a');
     btnPasteWithCp.addEventListener('click', () => transferToDescricao(true));
 
     const btnPasteOnlySade = makeBtn('COLAR SÓ SADE', '#2563eb');
     btnPasteOnlySade.addEventListener('click', () => transferToDescricao(false));
 
-    const btnClear = makeBtn('LIMPAR', '#64748b');
-    btnClear.addEventListener('click', clearCopomPlusText);
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'close-btn';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => {
+      quickBarEl.style.display = 'none';
+    });
 
-    quickBarEl.append(top, cpPreview, btnPasteWithCp, btnPasteOnlySade, btnClear);
+    quickBarEl.append(top, cpPreview, sepControl, btnPasteWithCp, btnPasteOnlySade, closeBtn);
     shadowRoot.appendChild(quickBarEl);
     makeDraggable(quickBarEl, top);
     refreshCopomPlusFn();
     return quickBarEl;
+  }
+
+  function buildManualInspectorBox() {
+    const box = document.createElement('div');
+    box.className = 'debug-box';
+
+    const header = document.createElement('div');
+    header.className = 'debug-header';
+
+    const title = document.createElement('span');
+    title.textContent = 'Inspetor (Vínculo Manual)';
+
+    const btnCopy = makeBtn('Copiar', '#0284c7', 'btn-sm');
+    btnCopy.addEventListener('click', async () => {
+      const text = formatManualDebugText(manualDebugInfo);
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('Diagnóstico copiado!');
+      } catch (_) {
+        output.select();
+        document.execCommand('copy');
+        showToast('Diagnóstico copiado!');
+      }
+    });
+
+    header.append(title, btnCopy);
+
+    const output = document.createElement('textarea');
+    output.className = 'debug-output';
+    output.readOnly = true;
+    output.spellcheck = false;
+
+    renderManualDebugFn = () => {
+      output.value = formatManualDebugText(manualDebugInfo);
+    };
+    renderManualDebugFn();
+
+    box.append(header, output);
+    return box;
   }
 
   function buildBindPanel() {
@@ -864,7 +1285,7 @@
     const header = document.createElement('div');
     header.id = 'bind-header';
     const titleSpan = document.createElement('span');
-    titleSpan.textContent = 'Vincular';
+    titleSpan.textContent = 'Vincular Campos';
     const closeBtn = document.createElement('button');
     closeBtn.className = 'close-btn';
     closeBtn.textContent = '×';
@@ -879,48 +1300,55 @@
     body.id = 'bind-body';
 
     if (IS_COPOMPLUS) {
-      const status = document.createElement('div');
+      autoBindCopomPlusResultado();
+      syncCopomPlusIfPresent();
+      const toolbar = document.createElement('div');
+      toolbar.className = 'top-toolbar';
+
+      const status = document.createElement('span');
       status.style.color = '#94a3b8';
-      status.textContent = 'Captura automática ativa (#resultado).';
+      status.textContent = `Saída: ${copomplusBinding || '#resultado'}`;
 
       const btnBind = makeBtn('Vincular Saída', '#2563eb');
       btnBind.addEventListener('click', () => {
         startPicker('Saída CopomPlus', (_k, descriptor) => {
+          copomplusBinding = descriptor;
           chrome.storage.local.set({ [STORAGE_KEY_COPOMPLUS_BINDING]: descriptor }, () => {
-            status.textContent = `OK: ${descriptor}`;
+            status.textContent = `Saída: ${descriptor}`;
             showToast('Saída vinculada!');
           });
         });
       });
 
-      const btnSend = makeBtn('Enviar p/ SADE', '#16a34a');
-      btnSend.addEventListener('click', async () => {
-        const text = await readCopomPlusOutputElement();
-        if (!text) {
-          showToast('Sem texto em #resultado.');
-          return;
-        }
-        saveCopomPlusTextIfChanged(text);
-        status.textContent = `Enviado (${text.length})`;
-        showToast('Enviado ao SADE!');
+      const btnSync = makeBtn('Atualizar #resultado', '#16a34a');
+      btnSync.addEventListener('click', () => {
+        syncCopomPlusIfPresent();
+        showToast('Despacho atualizado!');
       });
 
-      body.append(status, btnBind, btnSend);
+      toolbar.append(status, btnBind, btnSync);
+      body.append(toolbar);
     } else {
+      const toolbar = document.createElement('div');
+      toolbar.className = 'top-toolbar';
+
       const btnDetect = makeBtn('Auto-Detectar', '#0284c7');
       btnDetect.addEventListener('click', () => {
         const count = autoDetectSadeFields();
-        showToast(count > 0 ? `${count} detectado(s).` : 'Nada novo.');
+        showToast(count > 0 ? `${count} campo(s) vinculado(s).` : 'Campos já vinculados.');
       });
 
+      const sepControl = buildSeparatorControl();
+      const btnPasteWithCp = makeBtn('COLAR SADE + CP', '#16a34a');
+      btnPasteWithCp.addEventListener('click', () => transferToDescricao(true));
+
+      const btnPasteOnlySade = makeBtn('COLAR SÓ SADE', '#2563eb');
+      btnPasteOnlySade.addEventListener('click', () => transferToDescricao(false));
+
+      toolbar.append(btnDetect, sepControl, btnPasteWithCp, btnPasteOnlySade);
+
       const listEl = document.createElement('div');
-      Object.assign(listEl.style, {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '3px',
-        borderTop: '1px solid #334155',
-        paddingTop: '4px'
-      });
+      listEl.className = 'fields-grid';
 
       renderBindingsFn = () => {
         listEl.innerHTML = '';
@@ -942,12 +1370,20 @@
           );
 
           btn.addEventListener('click', () => {
-            startPicker(label, (_k, descriptor) => {
+            startPicker(label, (_k, descriptor, targetEl, targetDoc) => {
               bindings[key] = descriptor;
-              chrome.storage.local.set({ [STORAGE_KEY_BINDINGS]: bindings }, () => {
-                renderBindingsFn();
-                showToast(`"${label}" vinculado!`);
-              });
+              manualDebugInfo = extractElementDiagnostics(targetEl, targetDoc, descriptor, key, label);
+              chrome.storage.local.set(
+                {
+                  [STORAGE_KEY_BINDINGS]: bindings,
+                  [STORAGE_KEY_MANUAL_DEBUG]: manualDebugInfo
+                },
+                () => {
+                  renderBindingsFn();
+                  if (renderManualDebugFn) renderManualDebugFn();
+                  showToast(`"${label}" vinculado! Dados no inspetor.`);
+                }
+              );
             });
           });
 
@@ -956,16 +1392,9 @@
         });
       };
 
-      const btnPasteWithCp = makeBtn('COLAR SADE + COPOMPLUS', '#16a34a');
-      btnPasteWithCp.addEventListener('click', () => transferToDescricao(true));
+      const manualInspectorBox = buildManualInspectorBox();
 
-      const btnPasteOnlySade = makeBtn('COLAR SÓ SADE', '#2563eb');
-      btnPasteOnlySade.addEventListener('click', () => transferToDescricao(false));
-
-      const btnClear = makeBtn('LIMPAR', '#64748b');
-      btnClear.addEventListener('click', clearCopomPlusText);
-
-      body.append(btnDetect, listEl, btnPasteWithCp, btnPasteOnlySade, btnClear);
+      body.append(toolbar, listEl, manualInspectorBox);
       renderBindingsFn();
     }
 
@@ -975,71 +1404,120 @@
     return bindPanelEl;
   }
 
-  function watchIframesForAutoDetect() {
-    if (IS_COPOMPLUS || !IS_TOP) return;
+  function watchFormDoc(doc) {
+    if (!doc || observedFormDocs.has(doc)) return;
+    observedFormDocs.add(doc);
+    try {
+      const formObs = new MutationObserver(() => {
+        clearTimeout(formObs._t);
+        formObs._t = setTimeout(() => {
+          if (!IS_COPOMPLUS) autoDetectSadeFields();
+        }, 350);
+      });
+      formObs.observe(doc.documentElement || doc.body, {
+        childList: true,
+        subtree: true,
+        attributes: false
+      });
+    } catch (_) {}
+  }
 
-    const attachFrameLoad = (fr) => {
+  function watchDomAndIframesForAutoBind() {
+    if (!IS_TOP) return;
+
+    const attachFrameWatch = (fr) => {
+      const doc = getFrameDocSafe(fr);
+      if (doc) watchFormDoc(doc);
+
       if (fr.__c2sLoadBound) return;
       fr.__c2sLoadBound = true;
-      fr.addEventListener('load', () => {
+
+      const onFrameReady = () => {
         setTimeout(() => {
-          autoDetectSadeFields();
+          const innerDoc = getFrameDocSafe(fr);
+          if (innerDoc) watchFormDoc(innerDoc);
+          if (IS_COPOMPLUS) {
+            autoBindCopomPlusResultado();
+            syncCopomPlusIfPresent();
+          } else {
+            autoDetectSadeFields();
+          }
         }, 250);
-      });
+      };
+
+      fr.addEventListener('load', onFrameReady);
+      try {
+        fr.contentWindow?.addEventListener('hashchange', onFrameReady);
+        fr.contentWindow?.addEventListener('popstate', onFrameReady);
+      } catch (_) {}
     };
 
-    document.querySelectorAll('iframe').forEach(attachFrameLoad);
+    document.querySelectorAll('iframe').forEach(attachFrameWatch);
 
     const obs = new MutationObserver(() => {
-      document.querySelectorAll('iframe').forEach(attachFrameLoad);
+      document.querySelectorAll('iframe').forEach(attachFrameWatch);
       clearTimeout(obs._t);
       obs._t = setTimeout(() => {
-        autoDetectSadeFields();
-      }, 300);
+        if (IS_COPOMPLUS) {
+          autoBindCopomPlusResultado();
+          syncCopomPlusIfPresent();
+        } else {
+          autoDetectSadeFields();
+        }
+      }, 220);
     });
     obs.observe(document.documentElement, { childList: true, subtree: true });
   }
 
-  chrome.storage.local.get([STORAGE_KEY_BINDINGS, 'copomplusPayload'], (res) => {
-    bindings = res[STORAGE_KEY_BINDINGS] || {};
-    copomplusText = res.copomplusPayload?.text || '';
-    if (!IS_COPOMPLUS) {
-      autoDetectSadeFields();
-      watchIframesForAutoDetect();
-    } else {
-      syncCopomPlusIfPresent();
+  chrome.storage.local.get(
+    [
+      STORAGE_KEY_BINDINGS,
+      STORAGE_KEY_MANUAL_DEBUG,
+      STORAGE_KEY_COPOMPLUS_BINDING,
+      STORAGE_KEY_SEPARATOR,
+      'copomplusPayload'
+    ],
+    (res) => {
+      bindings = res[STORAGE_KEY_BINDINGS] || {};
+      manualDebugInfo = res[STORAGE_KEY_MANUAL_DEBUG] || null;
+      copomplusBinding = res[STORAGE_KEY_COPOMPLUS_BINDING] || '#resultado';
+      separator = formatSeparator(res[STORAGE_KEY_SEPARATOR] || ' | ');
+      copomplusText = res.copomplusPayload?.text || '';
+
+      if (IS_COPOMPLUS) {
+        autoBindCopomPlusResultado();
+        syncCopomPlusIfPresent();
+      } else {
+        autoDetectSadeFields();
+      }
+
+      watchDomAndIframesForAutoBind();
+      if (renderBindingsFn) renderBindingsFn();
+      if (renderManualDebugFn) renderManualDebugFn();
+      if (refreshCopomPlusFn) refreshCopomPlusFn();
+      if (syncSeparatorUiFn) syncSeparatorUiFn();
     }
-    if (renderBindingsFn) renderBindingsFn();
-    if (refreshCopomPlusFn) refreshCopomPlusFn();
-  });
+  );
 
   if (IS_COPOMPLUS) {
-    document.addEventListener('copy', () => {
-      setTimeout(async () => {
-        let text = window.getSelection()?.toString().trim() || '';
-        if (!text) {
-          try {
-            text = (await navigator.clipboard.readText()).trim();
-          } catch (_) {}
-        }
-        if (!text) text = await readCopomPlusOutputElement();
-        if (text) saveCopomPlusTextIfChanged(text);
-      }, 80);
-    });
-
     document.addEventListener('input', () => {
       clearTimeout(window.__c2sCpInputTimer);
-      window.__c2sCpInputTimer = setTimeout(syncCopomPlusIfPresent, 150);
+      window.__c2sCpInputTimer = setTimeout(syncCopomPlusIfPresent, 80);
+    });
+
+    document.addEventListener('change', () => {
+      clearTimeout(window.__c2sCpChangeTimer);
+      window.__c2sCpChangeTimer = setTimeout(syncCopomPlusIfPresent, 80);
     });
 
     document.addEventListener('click', () => {
       clearTimeout(window.__c2sCpClickTimer);
-      window.__c2sCpClickTimer = setTimeout(syncCopomPlusIfPresent, 150);
+      window.__c2sCpClickTimer = setTimeout(syncCopomPlusIfPresent, 80);
     });
 
     const obs = new MutationObserver(() => {
       clearTimeout(obs._t);
-      obs._t = setTimeout(syncCopomPlusIfPresent, 150);
+      obs._t = setTimeout(syncCopomPlusIfPresent, 80);
     });
     obs.observe(document.documentElement, {
       childList: true,
@@ -1047,10 +1525,7 @@
       characterData: true,
       attributes: true
     });
-    setInterval(syncCopomPlusIfPresent, 1200);
-  } else {
-    autoDetectSadeFields();
-    watchIframesForAutoDetect();
+    setInterval(syncCopomPlusIfPresent, 600);
   }
 
   document.addEventListener('keydown', (e) => {
@@ -1061,13 +1536,25 @@
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.copomplusPayload) {
+    if (area !== 'local') return;
+    if (changes.copomplusPayload) {
       copomplusText = changes.copomplusPayload.newValue?.text || '';
       if (refreshCopomPlusFn) refreshCopomPlusFn();
     }
-    if (area === 'local' && changes[STORAGE_KEY_BINDINGS]) {
+    if (changes[STORAGE_KEY_BINDINGS]) {
       bindings = changes[STORAGE_KEY_BINDINGS].newValue || {};
       if (renderBindingsFn) renderBindingsFn();
+    }
+    if (changes[STORAGE_KEY_MANUAL_DEBUG]) {
+      manualDebugInfo = changes[STORAGE_KEY_MANUAL_DEBUG].newValue || null;
+      if (renderManualDebugFn) renderManualDebugFn();
+    }
+    if (changes[STORAGE_KEY_COPOMPLUS_BINDING]) {
+      copomplusBinding = changes[STORAGE_KEY_COPOMPLUS_BINDING].newValue || '#resultado';
+    }
+    if (changes[STORAGE_KEY_SEPARATOR]) {
+      separator = formatSeparator(changes[STORAGE_KEY_SEPARATOR].newValue || ' | ');
+      if (syncSeparatorUiFn) syncSeparatorUiFn();
     }
   });
 
@@ -1075,6 +1562,17 @@
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg?.type === 'PING_READY') {
         sendResponse({ ready: true });
+        return;
+      }
+
+      if (msg?.type === 'AUTO_BIND_NOW') {
+        if (IS_COPOMPLUS) {
+          autoBindCopomPlusResultado();
+          syncCopomPlusIfPresent();
+        } else {
+          autoDetectSadeFields();
+        }
+        sendResponse({ ok: true });
         return;
       }
 

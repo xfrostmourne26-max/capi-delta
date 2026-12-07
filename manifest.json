@@ -1,13 +1,25 @@
 {
   "manifest_version": 3,
   "name": "copomplus-to-sade",
-  "version": "1.2.0",
-  "description": "Vincula automaticamente campos do SADE (incluindo iframe e complemento/referencia) e cola dados do SADE e do CopomPlus (#resultado) na DESCRIÇÃO.",
-  "permissions": ["storage", "activeTab", "scripting"],
+  "version": "1.3.0",
+  "description": "Vincula automaticamente #resultado no CopomPlus e os campos do SADE, com separador configurável e integração com o CopomPlus.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
   "host_permissions": [
     "https://copomplus.vercel.app/*",
+    "https://raw.githubusercontent.com/*",
     "<all_urls>"
   ],
+  "externally_connectable": {
+    "matches": [
+      "https://copomplus.vercel.app/*",
+      "http://localhost:*/*",
+      "http://127.0.0.1:*/*"
+    ]
+  },
   "action": {
     "default_title": "1 clique: Colar/Limpar | 2 cliques: Vincular"
   },
