@@ -892,20 +892,35 @@
       * { box-sizing: border-box; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
       #quick-bar {
         position: fixed; bottom: 10px; right: 10px;
-        max-width: calc(100vw - 20px);
+        width: 215px; max-width: calc(100vw - 20px);
         background: #0b1120; color: #f8fafc; border-radius: 9px;
-        box-shadow: 0 10px 24px rgba(2, 6, 23, 0.65); font-size: 11px;
+        box-shadow: 0 10px 24px rgba(2, 6, 23, 0.65); font-size: 10.5px;
         z-index: 2147483647; border: 1px solid rgba(148, 163, 184, 0.24);
-        padding: 6px 8px; display: none; flex-direction: row; flex-wrap: wrap;
-        align-items: center; gap: 6px; pointer-events: auto;
+        padding: 6px; display: none; flex-direction: column;
+        align-items: stretch; gap: 5px; pointer-events: auto;
       }
       #quick-top {
-        display: flex; align-items: center; gap: 6px;
+        display: flex; justify-content: space-between; align-items: center; gap: 4px;
         font-weight: 700; color: #f1f5f9; cursor: grab; padding: 0 2px;
         user-select: none; touch-action: none; letter-spacing: 0.02em;
         white-space: nowrap;
       }
       #quick-top:active { cursor: grabbing; }
+      #quick-bar .cp-preview {
+        max-width: 100%; width: 100%; padding: 3px 6px; font-size: 9.5px;
+      }
+      #quick-bar .sep-box {
+        width: 100%; justify-content: space-between; padding: 3px 6px;
+      }
+      #quick-bar .sep-box select {
+        flex: 1; min-width: 0; max-width: 120px;
+      }
+      #quick-bar button:not(.close-btn) {
+        width: 100%; text-align: left; padding: 5px 7px; font-size: 9.5px;
+      }
+      #quick-bar .kbd-hint {
+        float: right; margin-left: 4px;
+      }
       #bind-panel {
         position: fixed; bottom: 10px; right: 10px;
         width: min(760px, calc(100vw - 20px));
@@ -1641,7 +1656,15 @@
     top.id = 'quick-top';
     const titleSpan = document.createElement('span');
     titleSpan.textContent = 'COPOMPLUS → SADE';
-    top.append(titleSpan);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'close-btn';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => {
+      quickBarEl.style.display = 'none';
+    });
+
+    top.append(titleSpan, closeBtn);
 
     const cpPreview = document.createElement('div');
     cpPreview.className = 'cp-preview';
@@ -1649,7 +1672,7 @@
     refreshCopomPlusFn = () => {
       const clean = applyCase(cleanRedundantRegion(copomplusText, false));
       if (clean) {
-        cpPreview.innerHTML = `<strong style="color:#4ade80;">#RESULTADO:</strong> ${clean.slice(0, 34)}${clean.length > 34 ? '…' : ''}`;
+        cpPreview.innerHTML = `<strong style="color:#4ade80;">#RESULTADO:</strong> ${clean.slice(0, 22)}${clean.length > 22 ? '…' : ''}`;
       } else {
         cpPreview.innerHTML = `<span style="color:#94a3b8;">#RESULTADO: aguardando...</span>`;
       }
@@ -1678,14 +1701,7 @@
     };
     syncShortcutBadgesFn();
 
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'close-btn';
-    closeBtn.textContent = '×';
-    closeBtn.addEventListener('click', () => {
-      quickBarEl.style.display = 'none';
-    });
-
-    quickBarEl.append(top, cpPreview, sepControl, btnPasteWithCp, btnPasteOnlySade, btnOpenBind, closeBtn);
+    quickBarEl.append(top, cpPreview, sepControl, btnPasteWithCp, btnPasteOnlySade, btnOpenBind);
     shadowRoot.appendChild(quickBarEl);
     makeDraggable(quickBarEl, top);
     refreshCopomPlusFn();
