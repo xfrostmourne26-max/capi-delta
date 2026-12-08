@@ -1,37 +1,76 @@
 {
   "manifest_version": 3,
-  "name": "copomplus-to-sade",
-  "version": "1.3.0",
-  "description": "Vincula automaticamente #resultado no CopomPlus e os campos do SADE, com separador configurável e integração com o CopomPlus.",
+  "name": "capi-delta",
+  "version": "2.3.0",
+  "description": "capi-delta: a capivara assistente que integra o CopomPlus, o SADE, o Microsoft Teams e os demais sistemas do COPOM.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": [
     "storage",
     "activeTab",
-    "scripting"
+    "scripting",
+    "alarms",
+    "notifications",
+    "sidePanel"
   ],
   "host_permissions": [
     "https://copomplus.vercel.app/*",
-    "https://raw.githubusercontent.com/*",
     "<all_urls>"
   ],
   "externally_connectable": {
     "matches": [
-      "https://copomplus.vercel.app/*",
-      "http://localhost:*/*",
-      "http://127.0.0.1:*/*"
+      "https://copomplus.vercel.app/*"
     ]
   },
   "action": {
-    "default_title": "1 clique: Colar/Limpar | 2 cliques: Vincular"
+    "default_title": "capi-delta | 1 clique: Colar | 2 cliques: Vincular",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "commands": {
+    "open-assistant": {
+      "suggested_key": {
+        "default": "Alt+Shift+Q"
+      },
+      "description": "Abrir ou fechar o chat da capivara assistente"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
   },
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "config.js",
+        "shortcuts.js",
+        "content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": true
+    },
+    {
+      "matches": [
+        "https://teams.microsoft.com/*",
+        "https://teams.cloud.microsoft/*"
+      ],
+      "js": [
+        "config.js",
+        "teams-news.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
     }
   ]
 }

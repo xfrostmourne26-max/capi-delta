@@ -10,7 +10,6 @@
   const STORAGE_KEY_COPOMPLUS_BINDING = 'copomplus_output_selector_v2';
   const STORAGE_KEY_SEPARATOR = 'c2s_separator';
   const CAPSLOCK = true;
-
   const SCORE_AUTO = 65;
 
   const SADE_IFRAME_SELECTORS = [
@@ -119,6 +118,8 @@
     /\bdespacho\b/
   ];
 
+  const Shortcuts = window.CapiShortcuts;
+
   let activePicker = null;
   let hoveredEl = null;
   let shadowRoot = null;
@@ -130,12 +131,23 @@
   let copomplusBinding = '#resultado';
   let separator = ' | ';
   let copomplusText = '';
+  let shortcutsMap = Shortcuts ? Shortcuts.getDefaultMap() : {};
+  let recordingShortcutId = null;
+
   let renderBindingsFn = null;
   let renderManualDebugFn = null;
+  let renderShortcutsUiFn = null;
   let refreshCopomPlusFn = null;
   let syncSeparatorUiFn = null;
+  let syncShortcutBadgesFn = null;
+
   let boundDocsForPicker = [];
   const observedFormDocs = new WeakSet();
+  const keyboundDocs = new WeakSet();
+
+  /* ------------------------------------------------------------------ */
+  /* Utilitários de texto e formatação                                   */
+  /* ------------------------------------------------------------------ */
 
   function stripLineBreaks(value) {
     return String(value || '')
@@ -193,6 +205,10 @@
       .trim()
       .slice(0, 200);
   }
+
+  /* ------------------------------------------------------------------ */
+  /* Navegação entre documentos / iframes / shadow DOM                   */
+  /* ------------------------------------------------------------------ */
 
   function getFrameDocSafe(fr) {
     if (!fr) return null;
@@ -330,6 +346,10 @@
     return found;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Leitura e escrita em campos de formulário                           */
+  /* ------------------------------------------------------------------ */
+
   function isPlaceholderOptionText(text) {
     return /^[-–—\s]*(selecione|escolha|nenhum|todos|informe)/i.test(stripLineBreaks(text));
   }
@@ -431,6 +451,10 @@
     }
     return true;
   }
+
+  /* ------------------------------------------------------------------ */
+  /* Detecção automática e diagnóstico de campos do SADE                 */
+  /* ------------------------------------------------------------------ */
 
   function collectFieldSignals(el, doc) {
     const signals = [];
@@ -618,7 +642,7 @@
 
   function formatManualDebugText(info) {
     if (!info) {
-      return 'Nenhum vínculo manual capturado. Clique em "Vinc"/"Alt" (ex.: COMPLEMENTO/REFERENCIA) e clique no campo.';
+      return 'Nenhum vínculo manual capturado. Clique em "Vinc"/"Alt" e selecione o campo na tela.';
     }
     return [
       `CAMPO: ${info.campo} | FRAME: ${info.framePath || '(top)'}`,
@@ -708,6 +732,10 @@
     return mapped;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Seletor visual de elementos (Picker)                                */
+  /* ------------------------------------------------------------------ */
+
   function resolvePickedTarget(rawEl, doc) {
     if (!rawEl) return null;
     if (rawEl.tagName === 'LABEL' && rawEl.htmlFor) {
@@ -787,12 +815,9 @@
     }
   }
 
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && activePicker) {
-      stopPicker();
-      showToast('Seleção cancelada.');
-    }
-  });
+  /* ------------------------------------------------------------------ */
+  /* Shadow DOM & Modais Arrastáveis                                     */
+  /* ------------------------------------------------------------------ */
 
   function makeDraggable(el, handleEl) {
     let dragging = false;
@@ -823,10 +848,8 @@
       const dy = e.clientY - startY;
       const maxLeft = Math.max(0, window.innerWidth - el.offsetWidth);
       const maxTop = Math.max(0, window.innerHeight - el.offsetHeight);
-      const nextLeft = Math.min(Math.max(0, origLeft + dx), maxLeft);
-      const nextTop = Math.min(Math.max(0, origTop + dy), maxTop);
-      el.style.left = `${nextLeft}px`;
-      el.style.top = `${nextTop}px`;
+      el.style.left = `${Math.min(Math.max(0, origLeft + dx), maxLeft)}px`;
+      el.style.top = `${Math.min(Math.max(0, origTop + dy), maxTop)}px`;
     });
 
     const endDrag = () => {
@@ -880,7 +903,7 @@
       #quick-top:active { cursor: grabbing; }
       #bind-panel {
         position: fixed; bottom: 10px; right: 10px;
-        width: min(740px, calc(100vw - 20px));
+        width: min(760px, calc(100vw - 20px));
         max-height: calc(100vh - 24px);
         background: #0b1120; color: #f8fafc; border-radius: 9px;
         box-shadow: 0 10px 24px rgba(2, 6, 23, 0.65); font-size: 11px;
@@ -889,14 +912,11 @@
       }
       #bind-header {
         display: flex; justify-content: space-between; align-items: center; gap: 8px;
-        padding: 5px 10px; background: #111827; font-weight: 700;
+        padding: 6px 10px; background: #111827; font-weight: 700;
         border-bottom: 1px solid rgba(148, 163, 184, 0.16);
         cursor: grab; user-select: none; touch-action: none;
       }
       #bind-header:active { cursor: grabbing; }
-      .header-actions {
-        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-      }
       #bind-body {
         padding: 7px 8px; display: flex; flex-direction: column; gap: 6px;
         overflow-y: auto; max-height: calc(100vh - 60px);
@@ -906,7 +926,7 @@
       }
       .fields-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(162px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
         gap: 4px 8px;
         border-top: 1px solid rgba(148, 163, 184, 0.16);
         padding-top: 6px;
@@ -947,6 +967,42 @@
         font-size: 10px; color: #cbd5e1; white-space: nowrap;
         overflow: hidden; text-overflow: ellipsis; max-width: 240px;
       }
+      .kbd-hint {
+        display: inline-block; margin-left: 4px; padding: 1px 4px;
+        border-radius: 3px; background: rgba(2, 6, 23, 0.45);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        font-family: ui-monospace, monospace; font-size: 9px; font-weight: 600;
+      }
+      .shortcuts-box {
+        display: flex; flex-direction: column; gap: 5px;
+        background: #0f172a; padding: 6px 8px; border-radius: 6px;
+        border: 1px solid rgba(148, 163, 184, 0.2);
+      }
+      .shortcuts-header {
+        display: flex; justify-content: space-between; align-items: center; gap: 6px;
+        font-size: 10px; font-weight: 700; color: #e2e8f0;
+      }
+      .shortcuts-list {
+        display: flex; flex-direction: column; gap: 4px;
+      }
+      .sc-row {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        background: #111827; padding: 4px 7px; border-radius: 5px;
+        border: 1px solid rgba(148, 163, 184, 0.12);
+      }
+      .sc-info {
+        display: flex; flex-direction: column; gap: 1px; min-width: 0;
+      }
+      .sc-title { font-size: 10px; font-weight: 700; color: #f1f5f9; }
+      .sc-desc { font-size: 9.5px; color: #94a3b8; line-height: 1.25; }
+      .sc-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+      .sc-key-btn {
+        background: #1e293b; border: 1px solid #38bdf8; color: #e0f2fe;
+        font-family: ui-monospace, monospace; font-size: 9.5px; padding: 3px 7px;
+      }
+      .sc-key-btn.recording {
+        background: #7c2d12; border-color: #fb923c; color: #ffedd5;
+      }
       .debug-box {
         display: flex; flex-direction: column; gap: 4px;
         background: #0f172a; padding: 5px 7px; border-radius: 6px;
@@ -957,7 +1013,7 @@
         font-size: 10px; font-weight: 700; color: #38bdf8;
       }
       .debug-output {
-        width: 100%; height: 64px; min-height: 52px; max-height: 110px; resize: vertical;
+        width: 100%; height: 56px; min-height: 46px; max-height: 100px; resize: vertical;
         background: #020617; color: #e2e8f0; border: 1px solid #1e293b;
         border-radius: 5px; padding: 4px 6px; font-size: 9.5px; line-height: 1.3;
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -1077,6 +1133,10 @@
     return box;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Sincronização CopomPlus e Colagem no SADE                           */
+  /* ------------------------------------------------------------------ */
+
   function readCopomPlusOutputElement() {
     const boundDesc = copomplusBinding || '#resultado';
     const el =
@@ -1165,7 +1225,7 @@
 
     const descEl = bindings.descricao ? queryElementByDescriptor(bindings.descricao) : null;
     if (!descEl) {
-      showToast('Vincule "DESCRIÇÃO" (2 cliques no ícone).');
+      showToast('Vincule "DESCRIÇÃO" (2 cliques no ícone ou Alt+Shift+V).');
       return;
     }
 
@@ -1188,6 +1248,67 @@
 
     showToast(includeCopomPlus ? 'Colado SADE + CopomPlus!' : 'Colado SÓ SADE antes do texto!');
   }
+
+  /* ------------------------------------------------------------------ */
+  /* Abertura / Alternância dos Modais e Ações de Atalho                 */
+  /* ------------------------------------------------------------------ */
+
+  function toggleQuickBarModal() {
+    const q = buildQuickBar();
+    if (bindPanelEl) bindPanelEl.style.display = 'none';
+    if (!IS_COPOMPLUS) autoDetectSadeFields();
+    if (IS_COPOMPLUS) syncCopomPlusIfPresent();
+    const isHidden = !q.style.display || q.style.display === 'none';
+    if (isHidden) resetToBottomRight(q);
+    q.style.display = isHidden ? 'flex' : 'none';
+  }
+
+  function toggleBindPanelModal() {
+    const p = buildBindPanel();
+    if (quickBarEl) quickBarEl.style.display = 'none';
+    if (!IS_COPOMPLUS) autoDetectSadeFields();
+    if (IS_COPOMPLUS) syncCopomPlusIfPresent();
+    const isHidden = !p.style.display || p.style.display === 'none';
+    if (isHidden) resetToBottomRight(p);
+    p.style.display = isHidden ? 'block' : 'none';
+  }
+
+  function executeShortcutAction(actionId) {
+    if (!IS_TOP) {
+      window.top.postMessage({ __capiShortcutAction: actionId }, '*');
+      return;
+    }
+
+    switch (actionId) {
+      case 'toggleQuickBar':
+        toggleQuickBarModal();
+        break;
+      case 'toggleBindPanel':
+        toggleBindPanelModal();
+        break;
+      case 'pasteSadeOnly':
+        transferToDescricao(false);
+        break;
+      case 'pasteSadeCp':
+        transferToDescricao(true);
+        break;
+      case 'toggleAssistant':
+        chrome.runtime.sendMessage({ type: 'TOGGLE_SIDEPANEL' }).catch(() => {});
+        break;
+    }
+  }
+
+  if (IS_TOP) {
+    window.addEventListener('message', (e) => {
+      if (e.data && typeof e.data.__capiShortcutAction === 'string') {
+        executeShortcutAction(e.data.__capiShortcutAction);
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Construção da Quick Bar e Painel Vincular + Atalhos                 */
+  /* ------------------------------------------------------------------ */
 
   function buildQuickBar() {
     mountShadowHost();
@@ -1216,11 +1337,26 @@
 
     const sepControl = buildSeparatorControl();
 
-    const btnPasteWithCp = makeBtn('COLAR SADE + CP', '#16a34a');
+    const btnPasteWithCp = makeBtn('', '#16a34a');
     btnPasteWithCp.addEventListener('click', () => transferToDescricao(true));
 
-    const btnPasteOnlySade = makeBtn('COLAR SÓ SADE', '#2563eb');
+    const btnPasteOnlySade = makeBtn('', '#2563eb');
     btnPasteOnlySade.addEventListener('click', () => transferToDescricao(false));
+
+    const btnOpenBind = makeBtn('', '#334155');
+    btnOpenBind.title = 'Abrir Vincular Campos e Atalhos';
+    btnOpenBind.addEventListener('click', () => toggleBindPanelModal());
+
+    syncShortcutBadgesFn = () => {
+      if (!Shortcuts) return;
+      const scCp = Shortcuts.formatShortcut(shortcutsMap.pasteSadeCp);
+      const scSade = Shortcuts.formatShortcut(shortcutsMap.pasteSadeOnly);
+      const scBind = Shortcuts.formatShortcut(shortcutsMap.toggleBindPanel);
+      btnPasteWithCp.innerHTML = `COLAR SADE + CP <span class="kbd-hint">${scCp}</span>`;
+      btnPasteOnlySade.innerHTML = `COLAR SÓ SADE <span class="kbd-hint">${scSade}</span>`;
+      btnOpenBind.innerHTML = `VINCULAR / ATALHOS <span class="kbd-hint">${scBind}</span>`;
+    };
+    syncShortcutBadgesFn();
 
     const closeBtn = document.createElement('button');
     closeBtn.className = 'close-btn';
@@ -1229,11 +1365,100 @@
       quickBarEl.style.display = 'none';
     });
 
-    quickBarEl.append(top, cpPreview, sepControl, btnPasteWithCp, btnPasteOnlySade, closeBtn);
+    quickBarEl.append(top, cpPreview, sepControl, btnPasteWithCp, btnPasteOnlySade, btnOpenBind, closeBtn);
     shadowRoot.appendChild(quickBarEl);
     makeDraggable(quickBarEl, top);
     refreshCopomPlusFn();
     return quickBarEl;
+  }
+
+  function buildShortcutsBox() {
+    const box = document.createElement('div');
+    box.className = 'shortcuts-box';
+
+    const header = document.createElement('div');
+    header.className = 'shortcuts-header';
+
+    const title = document.createElement('span');
+    title.textContent = 'Atalhos de Teclado (clique na tecla para alterar)';
+
+    const btnResetAll = makeBtn('Restaurar Padrões', '#475569', 'btn-sm');
+    btnResetAll.addEventListener('click', async () => {
+      if (!Shortcuts) return;
+      recordingShortcutId = null;
+      shortcutsMap = await Shortcuts.resetAllShortcuts();
+      if (renderShortcutsUiFn) renderShortcutsUiFn();
+      if (syncShortcutBadgesFn) syncShortcutBadgesFn();
+      showToast('Todos os atalhos foram restaurados para o padrão!');
+    });
+
+    header.append(title, btnResetAll);
+
+    const list = document.createElement('div');
+    list.className = 'shortcuts-list';
+
+    renderShortcutsUiFn = () => {
+      if (!Shortcuts) return;
+      list.innerHTML = '';
+
+      for (const def of Shortcuts.DEFINITIONS) {
+        const currentBinding = shortcutsMap[def.id] || def.defaultBinding;
+        const defaultLabel = Shortcuts.formatShortcut(def.defaultBinding);
+        const currentLabel = Shortcuts.formatShortcut(currentBinding);
+        const isModified = !Shortcuts.isSameBinding(currentBinding, def.defaultBinding);
+        const isRec = recordingShortcutId === def.id;
+
+        const row = document.createElement('div');
+        row.className = 'sc-row';
+
+        const info = document.createElement('div');
+        info.className = 'sc-info';
+
+        const t = document.createElement('div');
+        t.className = 'sc-title';
+        t.textContent = def.label;
+
+        const d = document.createElement('div');
+        d.className = 'sc-desc';
+        d.textContent = `${def.description} (Padrão: ${defaultLabel})`;
+
+        info.append(t, d);
+
+        const actions = document.createElement('div');
+        actions.className = 'sc-actions';
+
+        const keyBtn = document.createElement('button');
+        keyBtn.className = `sc-key-btn${isRec ? ' recording' : ''}`;
+        keyBtn.textContent = isRec ? 'Pressione teclas… (ESC)' : currentLabel;
+        keyBtn.title = 'Clique para gravar novo atalho';
+        keyBtn.addEventListener('click', () => {
+          recordingShortcutId = isRec ? null : def.id;
+          renderShortcutsUiFn();
+        });
+
+        actions.appendChild(keyBtn);
+
+        if (isModified) {
+          const resetOne = makeBtn('↺', '#334155', 'btn-sm');
+          resetOne.title = `Restaurar padrão (${defaultLabel})`;
+          resetOne.addEventListener('click', async () => {
+            recordingShortcutId = null;
+            shortcutsMap = await Shortcuts.resetSingleShortcut(def.id);
+            renderShortcutsUiFn();
+            if (syncShortcutBadgesFn) syncShortcutBadgesFn();
+            showToast(`Atalho "${def.label}" restaurado para ${defaultLabel}`);
+          });
+          actions.appendChild(resetOne);
+        }
+
+        row.append(info, actions);
+        list.appendChild(row);
+      }
+    };
+
+    renderShortcutsUiFn();
+    box.append(header, list);
+    return box;
   }
 
   function buildManualInspectorBox() {
@@ -1285,13 +1510,14 @@
     const header = document.createElement('div');
     header.id = 'bind-header';
     const titleSpan = document.createElement('span');
-    titleSpan.textContent = 'Vincular Campos';
+    titleSpan.textContent = 'Vincular Campos & Atalhos';
     const closeBtn = document.createElement('button');
     closeBtn.className = 'close-btn';
     closeBtn.textContent = '×';
     closeBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       stopPicker();
+      recordingShortcutId = null;
       bindPanelEl.style.display = 'none';
     });
     header.append(titleSpan, closeBtn);
@@ -1327,7 +1553,7 @@
       });
 
       toolbar.append(status, btnBind, btnSync);
-      body.append(toolbar);
+      body.append(toolbar, buildShortcutsBox());
     } else {
       const toolbar = document.createElement('div');
       toolbar.className = 'top-toolbar';
@@ -1392,9 +1618,7 @@
         });
       };
 
-      const manualInspectorBox = buildManualInspectorBox();
-
-      body.append(toolbar, listEl, manualInspectorBox);
+      body.append(toolbar, listEl, buildShortcutsBox(), buildManualInspectorBox());
       renderBindingsFn();
     }
 
@@ -1404,9 +1628,85 @@
     return bindPanelEl;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Escuta global de atalhos (Documento principal + Iframes do SADE)    */
+  /* ------------------------------------------------------------------ */
+
+  async function handleGlobalKeydown(e) {
+    if (e.key === 'Escape') {
+      if (recordingShortcutId) {
+        e.preventDefault();
+        e.stopPropagation();
+        recordingShortcutId = null;
+        if (renderShortcutsUiFn) renderShortcutsUiFn();
+        showToast('Gravação de atalho cancelada.');
+        return;
+      }
+      if (activePicker) {
+        stopPicker();
+        showToast('Seleção cancelada.');
+        return;
+      }
+    }
+
+    if (!Shortcuts) return;
+
+    if (IS_TOP && recordingShortcutId) {
+      e.preventDefault();
+      e.stopPropagation();
+      const captured = Shortcuts.captureEventBinding(e);
+      if (!captured) return;
+      if (captured.error) {
+        showToast(captured.error);
+        return;
+      }
+
+      const duplicate = Shortcuts.DEFINITIONS.find(
+        (d) => d.id !== recordingShortcutId && Shortcuts.isSameBinding(shortcutsMap[d.id], captured.binding)
+      );
+      if (duplicate) {
+        showToast(`Atalho já usado em "${duplicate.label}".`);
+        return;
+      }
+
+      const targetId = recordingShortcutId;
+      recordingShortcutId = null;
+      shortcutsMap[targetId] = captured.binding;
+      shortcutsMap = await Shortcuts.saveShortcuts(shortcutsMap);
+      if (renderShortcutsUiFn) renderShortcutsUiFn();
+      if (syncShortcutBadgesFn) syncShortcutBadgesFn();
+      showToast(`Novo atalho salvo: ${Shortcuts.formatShortcut(captured.binding)}`);
+      return;
+    }
+
+    for (const def of Shortcuts.DEFINITIONS) {
+      const binding = shortcutsMap[def.id];
+      if (Shortcuts.matchesEvent(e, binding)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        executeShortcutAction(def.id);
+        return;
+      }
+    }
+  }
+
+  function attachKeydownToDoc(doc) {
+    if (!doc || keyboundDocs.has(doc)) return;
+    keyboundDocs.add(doc);
+    doc.addEventListener('keydown', handleGlobalKeydown, true);
+  }
+
+  attachKeydownToDoc(document);
+
+  /* ------------------------------------------------------------------ */
+  /* Observadores de DOM / Iframes                                       */
+  /* ------------------------------------------------------------------ */
+
   function watchFormDoc(doc) {
     if (!doc || observedFormDocs.has(doc)) return;
     observedFormDocs.add(doc);
+    attachKeydownToDoc(doc);
     try {
       const formObs = new MutationObserver(() => {
         clearTimeout(formObs._t);
@@ -1469,13 +1769,18 @@
     obs.observe(document.documentElement, { childList: true, subtree: true });
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Inicialização e listeners de Storage / Runtime                      */
+  /* ------------------------------------------------------------------ */
+
   chrome.storage.local.get(
     [
       STORAGE_KEY_BINDINGS,
       STORAGE_KEY_MANUAL_DEBUG,
       STORAGE_KEY_COPOMPLUS_BINDING,
       STORAGE_KEY_SEPARATOR,
-      'copomplusPayload'
+      'copomplusPayload',
+      Shortcuts ? Shortcuts.STORAGE_KEY : 'capi_shortcuts_v1'
     ],
     (res) => {
       bindings = res[STORAGE_KEY_BINDINGS] || {};
@@ -1483,6 +1788,9 @@
       copomplusBinding = res[STORAGE_KEY_COPOMPLUS_BINDING] || '#resultado';
       separator = formatSeparator(res[STORAGE_KEY_SEPARATOR] || ' | ');
       copomplusText = res.copomplusPayload?.text || '';
+      if (Shortcuts) {
+        shortcutsMap = Shortcuts.resolveShortcuts(res[Shortcuts.STORAGE_KEY]);
+      }
 
       if (IS_COPOMPLUS) {
         autoBindCopomPlusResultado();
@@ -1494,25 +1802,19 @@
       watchDomAndIframesForAutoBind();
       if (renderBindingsFn) renderBindingsFn();
       if (renderManualDebugFn) renderManualDebugFn();
+      if (renderShortcutsUiFn) renderShortcutsUiFn();
       if (refreshCopomPlusFn) refreshCopomPlusFn();
       if (syncSeparatorUiFn) syncSeparatorUiFn();
+      if (syncShortcutBadgesFn) syncShortcutBadgesFn();
     }
   );
 
   if (IS_COPOMPLUS) {
-    document.addEventListener('input', () => {
-      clearTimeout(window.__c2sCpInputTimer);
-      window.__c2sCpInputTimer = setTimeout(syncCopomPlusIfPresent, 80);
-    });
-
-    document.addEventListener('change', () => {
-      clearTimeout(window.__c2sCpChangeTimer);
-      window.__c2sCpChangeTimer = setTimeout(syncCopomPlusIfPresent, 80);
-    });
-
-    document.addEventListener('click', () => {
-      clearTimeout(window.__c2sCpClickTimer);
-      window.__c2sCpClickTimer = setTimeout(syncCopomPlusIfPresent, 80);
+    ['input', 'change', 'click'].forEach((evt) => {
+      document.addEventListener(evt, () => {
+        clearTimeout(window.__c2sCpSyncTimer);
+        window.__c2sCpSyncTimer = setTimeout(syncCopomPlusIfPresent, 80);
+      });
     });
 
     const obs = new MutationObserver(() => {
@@ -1527,13 +1829,6 @@
     });
     setInterval(syncCopomPlusIfPresent, 600);
   }
-
-  document.addEventListener('keydown', (e) => {
-    if (e.altKey && e.shiftKey && e.code === 'KeyC') {
-      e.preventDefault();
-      transferToDescricao(true);
-    }
-  });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
@@ -1556,6 +1851,11 @@
       separator = formatSeparator(changes[STORAGE_KEY_SEPARATOR].newValue || ' | ');
       if (syncSeparatorUiFn) syncSeparatorUiFn();
     }
+    if (Shortcuts && changes[Shortcuts.STORAGE_KEY]) {
+      shortcutsMap = Shortcuts.resolveShortcuts(changes[Shortcuts.STORAGE_KEY].newValue);
+      if (renderShortcutsUiFn) renderShortcutsUiFn();
+      if (syncShortcutBadgesFn) syncShortcutBadgesFn();
+    }
   });
 
   if (IS_TOP) {
@@ -1577,24 +1877,12 @@
       }
 
       if (msg?.type === 'OPEN_QUICK_ACTION') {
-        const q = buildQuickBar();
-        if (bindPanelEl) bindPanelEl.style.display = 'none';
-        if (!IS_COPOMPLUS) autoDetectSadeFields();
-        if (IS_COPOMPLUS) syncCopomPlusIfPresent();
-        const isHidden = !q.style.display || q.style.display === 'none';
-        if (isHidden) resetToBottomRight(q);
-        q.style.display = isHidden ? 'flex' : 'none';
+        toggleQuickBarModal();
         sendResponse({ ok: true });
       }
 
       if (msg?.type === 'OPEN_BIND_PANEL') {
-        const p = buildBindPanel();
-        if (quickBarEl) quickBarEl.style.display = 'none';
-        if (!IS_COPOMPLUS) autoDetectSadeFields();
-        if (IS_COPOMPLUS) syncCopomPlusIfPresent();
-        const isHidden = !p.style.display || p.style.display === 'none';
-        if (isHidden) resetToBottomRight(p);
-        p.style.display = isHidden ? 'block' : 'none';
+        toggleBindPanelModal();
         sendResponse({ ok: true });
       }
     });

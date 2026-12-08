@@ -1,0 +1,393 @@
+const log = document.getElementById('log');
+const form = document.getElementById('f');
+const input = document.getElementById('q');
+const IMPORTANT_SOURCES_KEY = 'capi_important_sources';
+const Shortcuts = window.CapiShortcuts;
+
+let history = [];
+let shortcutsMap = Shortcuts ? Shortcuts.getDefaultMap() : {};
+let recordingShortcutId = null;
+
+document.getElementById('ver').textContent = `v${chrome.runtime.getManifest().version} • assistente do COPOM`;
+
+/* ------------------------------------------------------------------ */
+/* Conexão com o background para permitir abrir/fechar via atalho      */
+/* ------------------------------------------------------------------ */
+
+const bgPort = chrome.runtime.connect({ name: 'capi-sidepanel' });
+chrome.windows.getCurrent((win) => {
+  if (win?.id) bgPort.postMessage({ type: 'SIDEPANEL_READY', windowId: win.id });
+});
+bgPort.onMessage.addListener((msg) => {
+  if (msg?.type === 'CLOSE_SIDEPANEL') window.close();
+});
+
+/* ------------------------------------------------------------------ */
+/* Navegação por Abas                                                  */
+/* ------------------------------------------------------------------ */
+
+document.querySelectorAll('nav.tabs button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.tab;
+    document.querySelectorAll('nav.tabs button').forEach((b) => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${target}`));
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Chat da Capivara                                                    */
+/* ------------------------------------------------------------------ */
+
+const NEEDS_CONFIRM = new Set(['open_site', 'teams_message', 'paste_to_sade']);
+
+function add(text, cls) {
+  const d = document.createElement('div');
+  d.className = `msg ${cls}`;
+  d.textContent = text;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  return d;
+}
+
+function run(name, args) {
+  return chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name, args });
+}
+
+function addAction(a) {
+  if (!NEEDS_CONFIRM.has(a.name)) {
+    run(a.name, a.args).then((r) => add(r?.ok === false ? `⚠️ ${r.error || 'falhou'}` : '✓ feito', 'bot'));
+    return;
+  }
+  const box = document.createElement('div');
+  box.className = 'act';
+  const label = document.createElement('span');
+  label.innerHTML = `Posso executar <code></code>?`;
+  label.querySelector('code').textContent = `${a.name}${a.args ? ' ' + JSON.stringify(a.args) : ''}`;
+  const ok = document.createElement('button');
+  ok.textContent = 'Sim';
+  const no = document.createElement('button');
+  no.textContent = 'Não';
+  no.className = 'sec';
+  ok.onclick = async () => {
+    box.remove();
+    const r = await run(a.name, a.args);
+    add(r?.ok === false ? `⚠️ ${r.error || 'falhou'}` : r?.note || '✓ feito', 'bot');
+  };
+  no.onclick = () => box.remove();
+  box.append(label, ok, no);
+  log.appendChild(box);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function send(text) {
+  add(text, 'me');
+  history.push({ role: 'user', text });
+  const thinking = add('🦫 …', 'bot');
+  try {
+    const { copomplusPayload } = await chrome.storage.local.get('copomplusPayload');
+    const res = await fetch(CAPI_CONFIG.API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: history.slice(-12),
+        sites: Object.fromEntries(Object.entries(CAPI_CONFIG.SITES).map(([k, v]) => [k, v.label])),
+        hasCopomplusText: Boolean(copomplusPayload?.text)
+      })
+    });
+    if (!res.ok) throw new Error(`API ${res.status}`);
+    const data = await res.json();
+    thinking.textContent = data.reply || '…';
+    history.push({ role: 'model', text: data.reply || '' });
+    (data.actions || []).slice(0, 3).forEach(addAction);
+  } catch (err) {
+    thinking.textContent = `Não consegui falar com a capivara agora (${err.message}).`;
+  }
+}
+
+form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const t = input.value.trim();
+  if (!t) return;
+  input.value = '';
+  send(t);
+});
+document.querySelectorAll('#quick button').forEach((b) => b.addEventListener('click', () => send(b.dataset.q)));
+
+/* ------------------------------------------------------------------ */
+/* Gerenciamento de Fontes Importantes do Teams (filtro estrito)       */
+/* ------------------------------------------------------------------ */
+
+async function getImportantSources() {
+  const def = CAPI_CONFIG.TEAMS_NEWS.DEFAULT_SOURCE;
+  const { [IMPORTANT_SOURCES_KEY]: stored = [] } = await chrome.storage.local.get(IMPORTANT_SOURCES_KEY);
+  const list = Array.isArray(stored) ? stored : [];
+  if (!list.some((s) => s.id === def.id)) {
+    const next = [{ ...def }, ...list];
+    await chrome.storage.local.set({ [IMPORTANT_SOURCES_KEY]: next });
+    return next;
+  }
+  return list;
+}
+
+async function saveImportantSources(list) {
+  await chrome.storage.local.set({ [IMPORTANT_SOURCES_KEY]: list });
+  await renderImportantSources();
+}
+
+const TYPE_LABELS = {
+  channel: 'Canal / Grupo',
+  chat: 'Chat',
+  contact: 'Contato / Membro',
+  link: 'Link'
+};
+
+async function renderImportantSources() {
+  const container = document.getElementById('imp-list');
+  if (!container) return;
+  const sources = await getImportantSources();
+  container.innerHTML = '';
+
+  for (const src of sources) {
+    const row = document.createElement('div');
+    row.className = 'item-row';
+
+    const meta = document.createElement('div');
+    meta.className = 'item-meta';
+
+    const title = document.createElement('b');
+    title.textContent = src.label;
+    title.title = src.label;
+
+    const sub = document.createElement('small');
+    sub.textContent = `${TYPE_LABELS[src.type] || 'Importante'}${src.url ? ' • ' + src.url : ''}`;
+    sub.title = src.url || src.label;
+
+    const badgeWrap = document.createElement('div');
+    const badge = document.createElement('span');
+    badge.className = `badge${src.isDefault ? ' default' : ''}`;
+    badge.textContent = src.isDefault ? 'Padrão • Importante' : 'Importante';
+    badgeWrap.appendChild(badge);
+
+    meta.append(badgeWrap, title, sub);
+
+    const btns = document.createElement('div');
+    btns.className = 'item-btns';
+
+    if (src.url) {
+      const openBtn = document.createElement('button');
+      openBtn.className = 'sm';
+      openBtn.textContent = 'Abrir';
+      openBtn.onclick = () => run('open_site', { url: src.url });
+      btns.appendChild(openBtn);
+    }
+
+    if (!src.isDefault) {
+      const delBtn = document.createElement('button');
+      delBtn.className = 'sec sm';
+      delBtn.textContent = 'Remover';
+      delBtn.onclick = async () => {
+        const current = await getImportantSources();
+        await saveImportantSources(current.filter((item) => item.id !== src.id));
+      };
+      btns.appendChild(delBtn);
+    }
+
+    row.append(meta, btns);
+    container.appendChild(row);
+  }
+}
+
+document.getElementById('imp-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const typeEl = document.getElementById('imp-type');
+  const labelEl = document.getElementById('imp-label');
+  const urlEl = document.getElementById('imp-url');
+
+  const type = typeEl.value;
+  const label = labelEl.value.trim();
+  const url = urlEl.value.trim();
+
+  if (!label) return;
+  if (type === 'link' && !url) {
+    urlEl.focus();
+    return;
+  }
+
+  const current = await getImportantSources();
+  current.push({
+    id: `imp-${Date.now()}`,
+    type,
+    label,
+    matchText: label,
+    url: url || '',
+    important: true,
+    isDefault: false
+  });
+
+  await saveImportantSources(current);
+  labelEl.value = '';
+  urlEl.value = '';
+});
+
+async function showInbox() {
+  const sources = await getImportantSources();
+  const activeMap = new Map(sources.filter((s) => s.important !== false).map((s) => [s.id, s]));
+  const { capi_inbox = [] } = await chrome.storage.local.get('capi_inbox');
+
+  // Exibe exclusivamente mensagens vinculadas às fontes marcadas como Importante
+  const unread = capi_inbox.filter((n) => !n.read && activeMap.has(n.sourceId));
+  if (!unread.length) return;
+
+  add(`📣 Você tem ${unread.length} mensagem(ns) importante(s):`, 'bot');
+  unread.slice(0, 5).forEach((n) => {
+    const tag = n.sourceLabel ? `[${n.sourceLabel}] ` : '';
+    add(`${tag}${n.author ? n.author + ': ' : ''}${n.text}`, 'bot');
+  });
+
+  const open = document.createElement('div');
+  open.className = 'act';
+  const b1 = document.createElement('button');
+  b1.textContent = 'Abrir canal importante';
+  b1.onclick = () => run('open_site', { url: unread[0].sourceUrl || CAPI_CONFIG.TEAMS_NEWS.URL });
+  const b2 = document.createElement('button');
+  b2.textContent = 'Marcar como lidas';
+  b2.className = 'sec';
+  b2.onclick = () => {
+    chrome.runtime.sendMessage({ type: 'CAPI_MARK_READ' });
+    open.remove();
+  };
+  open.append(b1, b2);
+  log.appendChild(open);
+}
+
+/* ------------------------------------------------------------------ */
+/* Gerenciamento de Atalhos na Aba Atalhos                             */
+/* ------------------------------------------------------------------ */
+
+function renderShortcutsTab() {
+  const list = document.getElementById('sc-list');
+  if (!list || !Shortcuts) return;
+  list.innerHTML = '';
+
+  for (const def of Shortcuts.DEFINITIONS) {
+    const current = shortcutsMap[def.id] || def.defaultBinding;
+    const defText = Shortcuts.formatShortcut(def.defaultBinding);
+    const curText = Shortcuts.formatShortcut(current);
+    const isModified = !Shortcuts.isSameBinding(current, def.defaultBinding);
+    const isRec = recordingShortcutId === def.id;
+
+    const row = document.createElement('div');
+    row.className = 'item-row';
+
+    const meta = document.createElement('div');
+    meta.className = 'item-meta';
+    meta.style.whiteSpace = 'normal';
+
+    const title = document.createElement('b');
+    title.textContent = def.label;
+    title.style.whiteSpace = 'normal';
+
+    const desc = document.createElement('small');
+    desc.textContent = `${def.description} (Padrão: ${defText})`;
+    desc.style.whiteSpace = 'normal';
+
+    meta.append(title, desc);
+
+    const btns = document.createElement('div');
+    btns.className = 'item-btns';
+
+    const kbdBtn = document.createElement('button');
+    kbdBtn.className = `kbd${isRec ? ' recording' : ''}`;
+    kbdBtn.textContent = isRec ? 'Pressione teclas…' : curText;
+    kbdBtn.onclick = () => {
+      recordingShortcutId = isRec ? null : def.id;
+      renderShortcutsTab();
+    };
+    btns.appendChild(kbdBtn);
+
+    if (isModified) {
+      const rstBtn = document.createElement('button');
+      rstBtn.className = 'sec sm';
+      rstBtn.textContent = 'Padrão';
+      rstBtn.title = `Restaurar ${defText}`;
+      rstBtn.onclick = async () => {
+        recordingShortcutId = null;
+        shortcutsMap = await Shortcuts.resetSingleShortcut(def.id);
+        renderShortcutsTab();
+      };
+      btns.appendChild(rstBtn);
+    }
+
+    row.append(meta, btns);
+    list.appendChild(row);
+  }
+}
+
+document.getElementById('sc-reset-all')?.addEventListener('click', async () => {
+  if (!Shortcuts) return;
+  recordingShortcutId = null;
+  shortcutsMap = await Shortcuts.resetAllShortcuts();
+  renderShortcutsTab();
+});
+
+document.addEventListener(
+  'keydown',
+  async (e) => {
+    if (!Shortcuts) return;
+
+    if (recordingShortcutId) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        recordingShortcutId = null;
+        renderShortcutsTab();
+        return;
+      }
+      const captured = Shortcuts.captureEventBinding(e);
+      if (!captured || captured.error) return;
+
+      const dup = Shortcuts.DEFINITIONS.find(
+        (d) => d.id !== recordingShortcutId && Shortcuts.isSameBinding(shortcutsMap[d.id], captured.binding)
+      );
+      if (dup) return;
+
+      const targetId = recordingShortcutId;
+      recordingShortcutId = null;
+      shortcutsMap[targetId] = captured.binding;
+      shortcutsMap = await Shortcuts.saveShortcuts(shortcutsMap);
+      renderShortcutsTab();
+      return;
+    }
+
+    // Permite fechar o painel lateral diretamente de dentro dele usando o atalho configurado
+    if (Shortcuts.matchesEvent(e, shortcutsMap.toggleAssistant)) {
+      e.preventDefault();
+      window.close();
+    }
+  },
+  true
+);
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (Shortcuts && changes[Shortcuts.STORAGE_KEY]) {
+    shortcutsMap = Shortcuts.resolveShortcuts(changes[Shortcuts.STORAGE_KEY].newValue);
+    renderShortcutsTab();
+  }
+  if (changes[IMPORTANT_SOURCES_KEY]) {
+    renderImportantSources();
+  }
+});
+
+(async () => {
+  if (Shortcuts) {
+    shortcutsMap = await Shortcuts.loadShortcuts();
+    renderShortcutsTab();
+  }
+  await renderImportantSources();
+  add(
+    'Oi! Sou a capi-delta 🦫 Posso abrir o SADE/CopomPlus, acompanhar o canal importante do Teams e colar dados no SADE. O que você precisa?',
+    'bot'
+  );
+  await showInbox();
+})();

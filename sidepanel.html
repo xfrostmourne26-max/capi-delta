@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>capi-delta</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f172a;
+    --card: #1e293b;
+    --card-alt: #0b1220;
+    --line: #334155;
+    --txt: #e2e8f0;
+    --mut: #94a3b8;
+    --blue: #2563eb;
+    --green: #16a34a;
+    --amber: #d97706;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; display: flex; flex-direction: column;
+    background: var(--bg); color: var(--txt); font: 13px/1.45 system-ui, -apple-system, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 12px; border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  header img { width: 34px; height: 34px; border-radius: 10px; }
+  header b { font-size: 15px; }
+  header small { display: block; color: var(--mut); font-size: 11px; }
+
+  nav.tabs {
+    display: flex; gap: 4px; padding: 6px 10px; background: var(--card-alt);
+    border-bottom: 1px solid var(--line);
+  }
+  nav.tabs button {
+    flex: 1; background: transparent; color: var(--mut); border: 1px solid transparent;
+    border-radius: 7px; padding: 5px 8px; font-size: 12px; font-weight: 600;
+  }
+  nav.tabs button.active {
+    background: var(--card); color: var(--txt); border-color: var(--line);
+  }
+
+  .view { display: none; flex: 1; flex-direction: column; overflow: hidden; }
+  .view.active { display: flex; }
+
+  #log { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 90%; padding: 8px 11px; border-radius: 12px; white-space: pre-wrap; word-wrap: break-word; }
+  .me { align-self: flex-end; background: var(--blue); }
+  .bot { align-self: flex-start; background: var(--card); border: 1px solid var(--line); }
+  .act {
+    align-self: flex-start; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
+    background: var(--card-alt); border: 1px dashed var(--line); padding: 8px; border-radius: 10px; max-width: 94%;
+  }
+  .act code { color: #93c5fd; }
+
+  button {
+    border: 0; border-radius: 8px; padding: 6px 10px; color: #fff;
+    background: var(--blue); cursor: pointer; font: inherit; font-weight: 600;
+  }
+  button.sec { background: #334155; }
+  button.ok { background: var(--green); }
+  button.sm { padding: 4px 8px; font-size: 11px; border-radius: 6px; }
+
+  #quick { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 8px; }
+  #quick button { background: var(--card); border: 1px solid var(--line); font-size: 11.5px; }
+
+  form#f { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
+  input, select {
+    padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--card); color: var(--txt); font: inherit; outline: none;
+  }
+  input:focus, select:focus { border-color: #38bdf8; }
+  form#f input { flex: 1; }
+
+  .scroll-pane { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .card-title { font-weight: 700; font-size: 13px; }
+  .muted { color: var(--mut); font-size: 11.5px; }
+  .badge {
+    display: inline-block; padding: 2px 6px; border-radius: 999px;
+    font-size: 10px; font-weight: 700; background: #1d4ed8; color: #dbeafe;
+  }
+  .badge.default { background: #065f46; color: #d1fae5; }
+  .item-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 7px 8px; border-radius: 8px; background: var(--card-alt); border: 1px solid var(--line);
+  }
+  .item-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .item-meta b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item-meta small { color: var(--mut); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item-btns { display: flex; gap: 4px; flex-shrink: 0; }
+  .kbd {
+    display: inline-block; padding: 2px 6px; border-radius: 5px;
+    background: var(--card-alt); border: 1px solid #38bdf8; color: #e0f2fe;
+    font-family: ui-monospace, monospace; font-size: 11px; font-weight: 700;
+  }
+  .kbd.recording { background: #7c2d12; border-color: #fb923c; color: #ffedd5; }
+  .form-grid { display: flex; flex-direction: column; gap: 6px; }
+  .form-row { display: flex; gap: 6px; }
+  .form-row > * { flex: 1; min-width: 0; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="icons/icon-128.png" alt="capi-delta">
+      <div>
+        <b>capi-delta</b>
+        <small id="ver">assistente do COPOM</small>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="active" data-tab="chat">Chat</button>
+    <button data-tab="important">Importantes (Teams)</button>
+    <button data-tab="shortcuts">Atalhos</button>
+  </nav>
+
+  <!-- ABA 1: CHAT & CAIXA DE ENTRADA IMPORTANTE -->
+  <section id="view-chat" class="view active">
+    <div id="log"></div>
+    <div id="quick">
+      <button data-q="Abrir o SADE">Abrir SADE</button>
+      <button data-q="Abrir o CopomPlus">Abrir CopomPlus</button>
+      <button data-q="Abrir o canal importante do Teams">Teams Importante</button>
+      <button data-q="Colar o texto do CopomPlus no SADE">Colar no SADE</button>
+      <button data-q="Verificar atualização da extensão">Atualizar</button>
+    </div>
+    <form id="f">
+      <input id="q" placeholder="Peça algo à capivara…" autocomplete="off">
+      <button type="submit">Enviar</button>
+    </form>
+  </section>
+
+  <!-- ABA 2: CANAIS / CONTATOS / GRUPOS IMPORTANTES DO TEAMS -->
+  <section id="view-important" class="view">
+    <div class="scroll-pane">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Adicionar Importante (Teams)</span>
+        </div>
+        <div class="muted">
+          Somente o canal padrão (Geral) e os links, contatos, membros, grupos ou chats adicionados aqui exibem avisos no capi-delta.
+        </div>
+        <form id="imp-form" class="form-grid">
+          <div class="form-row">
+            <select id="imp-type">
+              <option value="channel">Canal / Grupo</option>
+              <option value="chat">Conversa / Chat</option>
+              <option value="contact">Contato / Membro</option>
+              <option value="link">Link personalizado</option>
+            </select>
+            <input id="imp-label" placeholder="Nome (ex.: Chefia, João Silva, Despacho)" required>
+          </div>
+          <input id="imp-url" placeholder="Link do Teams (opcional para contato, obrigatório para link)">
+          <button type="submit" class="ok sm">+ Marcar como Importante</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Monitorados como Importante</span>
+        </div>
+        <div id="imp-list" class="form-grid"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ABA 3: ATALHOS DE TECLADO -->
+  <section id="view-shortcuts" class="view">
+    <div class="scroll-pane">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Atalhos & Keybindings</span>
+          <button id="sc-reset-all" class="sec sm" type="button">Restaurar Padrões</button>
+        </div>
+        <div class="muted">
+          Clique no botão da tecla para definir uma nova combinação. Você pode restaurar as teclas padrão a qualquer momento.
+        </div>
+        <div id="sc-list" class="form-grid"></div>
+      </div>
+    </div>
+  </section>
+
+<script src="config.js"></script>
+<script src="shortcuts.js"></script>
+<script src="sidepanel.js"></script>
+</body>
+</html>
