@@ -3,8 +3,8 @@ const form = document.getElementById('f');
 const input = document.getElementById('q');
 const IMPORTANT_SOURCES_KEY = 'capi_important_sources';
 const Shortcuts = window.CapiShortcuts;
+const Gemini = window.CapiGemini;
 
-let history = [];
 let shortcutsMap = Shortcuts ? Shortcuts.getDefaultMap() : {};
 let recordingShortcutId = null;
 
@@ -35,7 +35,7 @@ document.querySelectorAll('nav.tabs button').forEach((btn) => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Chat da Capivara                                                    */
+/* Chat da Capivara (sincronizado com Gemini)                          */
 /* ------------------------------------------------------------------ */
 
 const NEEDS_CONFIRM = new Set(['open_site', 'teams_message', 'paste_to_sade']);
@@ -81,26 +81,19 @@ function addAction(a) {
 
 async function send(text) {
   add(text, 'me');
-  history.push({ role: 'user', text });
+  const hist = Gemini ? await Gemini.loadHistory() : [];
+  hist.push({ role: 'user', text });
+  if (Gemini) await Gemini.saveHistory(hist);
+
   const thinking = add('🦫 …', 'bot');
   try {
-    const { copomplusPayload } = await chrome.storage.local.get('copomplusPayload');
-    const res = await fetch(CAPI_CONFIG.API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messages: history.slice(-12),
-        sites: Object.fromEntries(Object.entries(CAPI_CONFIG.SITES).map(([k, v]) => [k, v.label])),
-        hasCopomplusText: Boolean(copomplusPayload?.text)
-      })
-    });
-    if (!res.ok) throw new Error(`API ${res.status}`);
-    const data = await res.json();
+    const data = await Gemini.askGemini(hist);
     thinking.textContent = data.reply || '…';
-    history.push({ role: 'model', text: data.reply || '' });
+    hist.push({ role: 'model', text: data.reply || '' });
+    if (Gemini) await Gemini.saveHistory(hist);
     (data.actions || []).slice(0, 3).forEach(addAction);
   } catch (err) {
-    thinking.textContent = `Não consegui falar com a capivara agora (${err.message}).`;
+    thinking.textContent = `Não consegui falar com o Gemini (${err.message}). Abra a aba "Gemini" acima para configurar sua chave API.`;
   }
 }
 
@@ -112,6 +105,61 @@ form.addEventListener('submit', (e) => {
   send(t);
 });
 document.querySelectorAll('#quick button').forEach((b) => b.addEventListener('click', () => send(b.dataset.q)));
+
+/* ------------------------------------------------------------------ */
+/* Aba Gemini (Configuração e Teste de Conexão)                        */
+/* ------------------------------------------------------------------ */
+
+async function syncGeminiTab() {
+  if (!Gemini) return;
+  const s = await Gemini.loadSettings();
+  const keyEl = document.getElementById('gem-key');
+  const modelEl = document.getElementById('gem-model');
+  const urlEl = document.getElementById('gem-url');
+  const pill = document.getElementById('gemini-pill');
+
+  if (keyEl) keyEl.value = s.apiKey || '';
+  if (modelEl) modelEl.value = s.model || 'gemini-3.8-flash';
+  if (urlEl) urlEl.value = s.serverUrl || CAPI_CONFIG.API_URL;
+
+  if (pill) {
+    if (s.apiKey) {
+      pill.textContent = `Gemini • ${s.model}`;
+      pill.classList.add('ok');
+    } else {
+      pill.textContent = 'Via Servidor';
+      pill.classList.remove('ok');
+    }
+  }
+}
+
+document.getElementById('gem-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!Gemini) return;
+  const statusEl = document.getElementById('gem-status');
+  const apiKey = document.getElementById('gem-key').value.trim();
+  const model = document.getElementById('gem-model').value;
+  const serverUrl = document.getElementById('gem-url').value.trim();
+
+  await Gemini.saveSettings({ apiKey, model, serverUrl });
+  await syncGeminiTab();
+
+  if (statusEl) statusEl.textContent = 'Testando conexão com o Gemini…';
+  try {
+    const test = await Gemini.askGemini([{ role: 'user', text: 'Responda apenas: OK' }]);
+    if (statusEl) statusEl.textContent = `✓ Conectado! Resposta: ${test.reply || 'OK'}`;
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `⚠️ Falha na conexão: ${err.message}`;
+  }
+});
+
+document.getElementById('gem-clear')?.addEventListener('click', async () => {
+  if (!Gemini) return;
+  await Gemini.saveSettings({ apiKey: '' });
+  await syncGeminiTab();
+  const statusEl = document.getElementById('gem-status');
+  if (statusEl) statusEl.textContent = 'Chave removida. Usando servidor fallback.';
+});
 
 /* ------------------------------------------------------------------ */
 /* Gerenciamento de Fontes Importantes do Teams (filtro estrito)       */
@@ -234,7 +282,6 @@ async function showInbox() {
   const activeMap = new Map(sources.filter((s) => s.important !== false).map((s) => [s.id, s]));
   const { capi_inbox = [] } = await chrome.storage.local.get('capi_inbox');
 
-  // Exibe exclusivamente mensagens vinculadas às fontes marcadas como Importante
   const unread = capi_inbox.filter((n) => !n.read && activeMap.has(n.sourceId));
   if (!unread.length) return;
 
@@ -359,7 +406,6 @@ document.addEventListener(
       return;
     }
 
-    // Permite fechar o painel lateral diretamente de dentro dele usando o atalho configurado
     if (Shortcuts.matchesEvent(e, shortcutsMap.toggleAssistant)) {
       e.preventDefault();
       window.close();
@@ -377,6 +423,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes[IMPORTANT_SOURCES_KEY]) {
     renderImportantSources();
   }
+  if (Gemini && changes[Gemini.GEMINI_SETTINGS_KEY]) {
+    syncGeminiTab();
+  }
 });
 
 (async () => {
@@ -384,10 +433,17 @@ chrome.storage.onChanged.addListener((changes, area) => {
     shortcutsMap = await Shortcuts.loadShortcuts();
     renderShortcutsTab();
   }
+  await syncGeminiTab();
   await renderImportantSources();
-  add(
-    'Oi! Sou a capi-delta 🦫 Posso abrir o SADE/CopomPlus, acompanhar o canal importante do Teams e colar dados no SADE. O que você precisa?',
-    'bot'
-  );
+
+  const hist = Gemini ? await Gemini.loadHistory() : [];
+  if (!hist.length) {
+    add(
+      'Oi! Sou a capi-delta 🦫 Posso abrir o SADE/CopomPlus, acompanhar o canal importante do Teams e colar dados no SADE. O que você precisa?',
+      'bot'
+    );
+  } else {
+    hist.slice(-10).forEach((m) => add(m.text, m.role === 'user' ? 'me' : 'bot'));
+  }
   await showInbox();
 })();

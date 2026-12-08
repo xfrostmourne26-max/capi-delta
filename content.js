@@ -9,6 +9,7 @@
   const STORAGE_KEY_MANUAL_DEBUG = 'sade_manual_debug_v1';
   const STORAGE_KEY_COPOMPLUS_BINDING = 'copomplus_output_selector_v2';
   const STORAGE_KEY_SEPARATOR = 'c2s_separator';
+  const IMPORTANT_SOURCES_KEY = 'capi_important_sources';
   const CAPSLOCK = true;
   const SCORE_AUTO = 65;
 
@@ -119,6 +120,7 @@
   ];
 
   const Shortcuts = window.CapiShortcuts;
+  const Gemini = window.CapiGemini;
 
   let activePicker = null;
   let hoveredEl = null;
@@ -126,6 +128,8 @@
   let hostEl = null;
   let bindPanelEl = null;
   let quickBarEl = null;
+  let chatDrawerEl = null;
+
   let bindings = {};
   let manualDebugInfo = null;
   let copomplusBinding = '#resultado';
@@ -140,6 +144,7 @@
   let refreshCopomPlusFn = null;
   let syncSeparatorUiFn = null;
   let syncShortcutBadgesFn = null;
+  let syncDrawerGeminiStatusFn = null;
 
   let boundDocsForPicker = [];
   const observedFormDocs = new WeakSet();
@@ -921,6 +926,72 @@
         padding: 7px 8px; display: flex; flex-direction: column; gap: 6px;
         overflow-y: auto; max-height: calc(100vh - 60px);
       }
+
+      /* Drawer Flutuante do Chat Capivara (Alt + Shift + Q) */
+      #capi-chat-drawer {
+        position: fixed; top: 12px; right: 12px;
+        width: min(390px, calc(100vw - 24px));
+        height: min(600px, calc(100vh - 24px));
+        background: #0f172a; color: #e2e8f0; border-radius: 12px;
+        box-shadow: 0 18px 40px rgba(2, 6, 23, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        display: none; flex-direction: column; overflow: hidden;
+        z-index: 2147483647; pointer-events: auto; font-size: 12.5px;
+      }
+      #capi-chat-header {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        padding: 9px 12px; background: #111827;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+        cursor: grab; user-select: none; touch-action: none;
+      }
+      #capi-chat-header:active { cursor: grabbing; }
+      .capi-title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .capi-status-pill {
+        font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+        background: #1e293b; color: #93c5fd; border: 1px solid #334155;
+      }
+      .capi-status-pill.ok { background: #064e3b; color: #a7f3d0; border-color: #059669; }
+      #capi-gemini-cfg {
+        display: none; flex-direction: column; gap: 6px;
+        padding: 9px 12px; background: #0b1220;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+      }
+      #capi-gemini-cfg input, #capi-gemini-cfg select {
+        width: 100%; background: #1e293b; color: #f8fafc;
+        border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 11.5px;
+      }
+      #capi-chat-log {
+        flex: 1; overflow-y: auto; padding: 10px 12px;
+        display: flex; flex-direction: column; gap: 8px;
+      }
+      .capi-msg {
+        max-width: 88%; padding: 8px 10px; border-radius: 10px;
+        white-space: pre-wrap; word-break: break-word; line-height: 1.4; font-size: 12.5px;
+      }
+      .capi-msg.me { align-self: flex-end; background: #2563eb; color: #fff; }
+      .capi-msg.bot { align-self: flex-start; background: #1e293b; border: 1px solid #334155; color: #e2e8f0; }
+      .capi-act {
+        align-self: flex-start; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+        background: #0b1220; border: 1px dashed #334155; padding: 7px 9px; border-radius: 9px;
+      }
+      .capi-act code { color: #93c5fd; font-size: 11px; }
+      #capi-chat-quick {
+        display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 10px;
+        border-top: 1px solid rgba(148, 163, 184, 0.12);
+      }
+      #capi-chat-quick button {
+        background: #1e293b; border: 1px solid #334155; color: #e2e8f0; font-size: 10.5px; padding: 4px 7px;
+      }
+      #capi-chat-form {
+        display: flex; gap: 6px; padding: 9px 10px; background: #111827;
+        border-top: 1px solid rgba(148, 163, 184, 0.18);
+      }
+      #capi-chat-input {
+        flex: 1; background: #1e293b; color: #f8fafc; border: 1px solid #334155;
+        border-radius: 8px; padding: 7px 10px; font-size: 12.5px; outline: none;
+      }
+      #capi-chat-input:focus { border-color: #38bdf8; }
+
       .top-toolbar {
         display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
       }
@@ -958,7 +1029,7 @@
       }
       .btn-sm { padding: 2px 6px; font-size: 9.5px; flex-shrink: 0; border-radius: 4px; }
       .close-btn {
-        background: transparent; color: #94a3b8; padding: 0 4px; font-size: 14px; line-height: 1;
+        background: transparent; color: #94a3b8; padding: 0 4px; font-size: 15px; line-height: 1;
       }
       .close-btn:hover { color: #f8fafc; }
       .cp-preview {
@@ -1250,6 +1321,232 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Drawer do Chat Capivara (Alt + Shift + Q na página)                 */
+  /* ------------------------------------------------------------------ */
+
+  function buildChatDrawer() {
+    mountShadowHost();
+    if (chatDrawerEl) return chatDrawerEl;
+
+    chatDrawerEl = document.createElement('div');
+    chatDrawerEl.id = 'capi-chat-drawer';
+
+    const header = document.createElement('div');
+    header.id = 'capi-chat-header';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'capi-title-wrap';
+    const title = document.createElement('strong');
+    title.textContent = '🦫 capi-delta';
+    const statusPill = document.createElement('span');
+    statusPill.className = 'capi-status-pill';
+    statusPill.textContent = 'Gemini';
+    titleWrap.append(title, statusPill);
+
+    const headerBtns = document.createElement('div');
+    headerBtns.style.cssText = 'display:flex;align-items:center;gap:5px;';
+
+    const btnCfg = makeBtn('Config. Gemini', '#334155', 'btn-sm');
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'close-btn';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => {
+      chatDrawerEl.style.display = 'none';
+    });
+
+    headerBtns.append(btnCfg, closeBtn);
+    header.append(titleWrap, headerBtns);
+
+    // Painel inline para configurar chave API do Google AI Studio ou URL do servidor
+    const cfgBox = document.createElement('div');
+    cfgBox.id = 'capi-gemini-cfg';
+
+    const cfgHint = document.createElement('div');
+    cfgHint.style.cssText = 'font-size:11px;color:#94a3b8;line-height:1.3;';
+    cfgHint.textContent = 'Cole sua chave gratuita do Google AI Studio (aistudio.google.com) para conectar direto ao Gemini:';
+
+    const keyInput = document.createElement('input');
+    keyInput.type = 'password';
+    keyInput.placeholder = 'Chave API Gemini (AIza...)';
+
+    const modelSelect = document.createElement('select');
+    ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-pro'].forEach((m) => {
+      const opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = `Modelo: ${m}`;
+      modelSelect.appendChild(opt);
+    });
+
+    const btnSaveCfg = makeBtn('Salvar & Conectar Gemini', '#16a34a');
+    cfgBox.append(cfgHint, keyInput, modelSelect, btnSaveCfg);
+
+    syncDrawerGeminiStatusFn = async () => {
+      if (!Gemini) return;
+      const s = await Gemini.loadSettings();
+      keyInput.value = s.apiKey || '';
+      modelSelect.value = s.model || 'gemini-3.8-flash';
+      if (s.apiKey) {
+        statusPill.textContent = `Gemini • ${s.model}`;
+        statusPill.className = 'capi-status-pill ok';
+      } else {
+        statusPill.textContent = 'Servidor Vercel';
+        statusPill.className = 'capi-status-pill';
+      }
+    };
+
+    btnCfg.addEventListener('click', async () => {
+      await syncDrawerGeminiStatusFn();
+      cfgBox.style.display = cfgBox.style.display === 'flex' ? 'none' : 'flex';
+    });
+
+    btnSaveCfg.addEventListener('click', async () => {
+      if (!Gemini) return;
+      await Gemini.saveSettings({ apiKey: keyInput.value, model: modelSelect.value });
+      await syncDrawerGeminiStatusFn();
+      cfgBox.style.display = 'none';
+      showToast('Configuração do Gemini salva!');
+    });
+
+    const logEl = document.createElement('div');
+    logEl.id = 'capi-chat-log';
+
+    const appendMsg = (text, cls) => {
+      const d = document.createElement('div');
+      d.className = `capi-msg ${cls}`;
+      d.textContent = text;
+      logEl.appendChild(d);
+      logEl.scrollTop = logEl.scrollHeight;
+      return d;
+    };
+
+    const appendAction = (a) => {
+      const NEEDS_CONFIRM = new Set(['open_site', 'teams_message', 'paste_to_sade']);
+      const exec = () => {
+        if (a.name === 'paste_to_sade') {
+          toggleQuickBarModal();
+          appendMsg('✓ Painel de colagem aberto', 'bot');
+          return;
+        }
+        if (a.name === 'open_bind_panel') {
+          toggleBindPanelModal();
+          appendMsg('✓ Painel de vínculos aberto', 'bot');
+          return;
+        }
+        chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args: a.args }, (r) => {
+          appendMsg(r?.ok === false ? `⚠️ ${r.error || 'falhou'}` : r?.note || '✓ feito', 'bot');
+        });
+      };
+
+      if (!NEEDS_CONFIRM.has(a.name)) {
+        exec();
+        return;
+      }
+
+      const box = document.createElement('div');
+      box.className = 'capi-act';
+      const lbl = document.createElement('span');
+      lbl.innerHTML = 'Executar <code></code>?';
+      lbl.querySelector('code').textContent = a.name;
+      const ok = makeBtn('Sim', '#2563eb', 'btn-sm');
+      const no = makeBtn('Não', '#334155', 'btn-sm');
+      ok.onclick = () => {
+        box.remove();
+        exec();
+      };
+      no.onclick = () => box.remove();
+      box.append(lbl, ok, no);
+      logEl.appendChild(box);
+      logEl.scrollTop = logEl.scrollHeight;
+    };
+
+    const sendChat = async (text) => {
+      if (!Gemini) return;
+      appendMsg(text, 'me');
+      const hist = await Gemini.loadHistory();
+      hist.push({ role: 'user', text });
+      await Gemini.saveHistory(hist);
+
+      const thinking = appendMsg('🦫 …', 'bot');
+      try {
+        const data = await Gemini.askGemini(hist);
+        thinking.textContent = data.reply || '…';
+        hist.push({ role: 'model', text: data.reply || '' });
+        await Gemini.saveHistory(hist);
+        (data.actions || []).forEach(appendAction);
+      } catch (err) {
+        thinking.textContent = `Não consegui conectar ao Gemini (${err.message}). Clique em "Config. Gemini" acima para inserir sua chave API.`;
+      }
+    };
+
+    const quickRow = document.createElement('div');
+    quickRow.id = 'capi-chat-quick';
+    [
+      ['Abrir SADE', 'Abrir o SADE'],
+      ['CopomPlus', 'Abrir o CopomPlus'],
+      ['Teams Importante', 'Abrir o canal importante do Teams'],
+      ['Colar no SADE', 'Colar o texto do CopomPlus no SADE']
+    ].forEach(([label, prompt]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.addEventListener('click', () => sendChat(prompt));
+      quickRow.appendChild(b);
+    });
+
+    const formEl = document.createElement('form');
+    formEl.id = 'capi-chat-form';
+    const inputEl = document.createElement('input');
+    inputEl.id = 'capi-chat-input';
+    inputEl.placeholder = 'Fale com a capivara (Gemini)…';
+    inputEl.autocomplete = 'off';
+    const sendBtn = makeBtn('Enviar', '#2563eb');
+    sendBtn.type = 'submit';
+    formEl.append(inputEl, sendBtn);
+
+    formEl.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = inputEl.value.trim();
+      if (!val) return;
+      inputEl.value = '';
+      sendChat(val);
+    });
+
+    chatDrawerEl.append(header, cfgBox, logEl, quickRow, formEl);
+    shadowRoot.appendChild(chatDrawerEl);
+    makeDraggable(chatDrawerEl, header);
+
+    // Carrega histórico e mensagens importantes não lidas
+    (async () => {
+      await syncDrawerGeminiStatusFn();
+      const hist = Gemini ? await Gemini.loadHistory() : [];
+      if (!hist.length) {
+        appendMsg(
+          'Oi! Sou a capi-delta 🦫 Conectada ao Gemini para ajudar no SADE, CopomPlus e avisos importantes do Teams.',
+          'bot'
+        );
+      } else {
+        hist.slice(-10).forEach((m) => appendMsg(m.text, m.role === 'user' ? 'me' : 'bot'));
+      }
+
+      const data = await chrome.storage.local.get(['capi_inbox', IMPORTANT_SOURCES_KEY]);
+      const activeIds = new Set(
+        (data[IMPORTANT_SOURCES_KEY] || [CAPI_CONFIG.TEAMS_NEWS.DEFAULT_SOURCE])
+          .filter((s) => s && s.important !== false)
+          .map((s) => s.id)
+      );
+      const unread = (data.capi_inbox || []).filter((n) => !n.read && activeIds.has(n.sourceId));
+      if (unread.length) {
+        appendMsg(`📣 ${unread.length} mensagem(ns) importante(s) no Teams:`, 'bot');
+        unread.slice(0, 3).forEach((n) => {
+          appendMsg(`[${n.sourceLabel || 'Importante'}] ${n.author ? n.author + ': ' : ''}${n.text}`, 'bot');
+        });
+      }
+    })();
+
+    return chatDrawerEl;
+}
+
+  /* ------------------------------------------------------------------ */
   /* Abertura / Alternância dos Modais e Ações de Atalho                 */
   /* ------------------------------------------------------------------ */
 
@@ -1273,6 +1570,29 @@
     p.style.display = isHidden ? 'block' : 'none';
   }
 
+  async function toggleAssistantPanel() {
+    const drawer = buildChatDrawer();
+    const drawerVisible = drawer.style.display === 'flex';
+
+    // Se o drawer na página já está aberto, fecha imediatamente
+    if (drawerVisible) {
+      drawer.style.display = 'none';
+      return;
+    }
+
+    // Tenta alternar o Side Panel nativo; se o navegador exigir gesto nativo de comando,
+    // abre o drawer flutuante da Capivara na própria página.
+    chrome.runtime.sendMessage({ type: 'TOGGLE_SIDEPANEL' }, (res) => {
+      void chrome.runtime.lastError;
+      if (res?.ok) return;
+      drawer.style.display = 'flex';
+      if (syncDrawerGeminiStatusFn) syncDrawerGeminiStatusFn();
+      setTimeout(() => {
+        shadowRoot?.getElementById('capi-chat-input')?.focus();
+      }, 30);
+    });
+  }
+
   function executeShortcutAction(actionId) {
     if (!IS_TOP) {
       window.top.postMessage({ __capiShortcutAction: actionId }, '*');
@@ -1293,7 +1613,7 @@
         transferToDescricao(true);
         break;
       case 'toggleAssistant':
-        chrome.runtime.sendMessage({ type: 'TOGGLE_SIDEPANEL' }).catch(() => {});
+        toggleAssistantPanel();
         break;
     }
   }
@@ -1855,6 +2175,9 @@
       shortcutsMap = Shortcuts.resolveShortcuts(changes[Shortcuts.STORAGE_KEY].newValue);
       if (renderShortcutsUiFn) renderShortcutsUiFn();
       if (syncShortcutBadgesFn) syncShortcutBadgesFn();
+    }
+    if (Gemini && changes[Gemini.GEMINI_SETTINGS_KEY] && syncDrawerGeminiStatusFn) {
+      syncDrawerGeminiStatusFn();
     }
   });
 

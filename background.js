@@ -179,7 +179,7 @@ async function ensureContentScriptReady(tabId) {
     if (pong?.ready) return true;
   } catch (_) {}
 
-  const files = ['config.js', 'shortcuts.js', 'content.js'];
+  const files = ['config.js', 'shortcuts.js', 'gemini-client.js', 'content.js'];
   try {
     await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
   } catch (_) {
@@ -226,7 +226,7 @@ async function triggerAutoBindOnAllTabs() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Controle do Side Panel (Abrir / Fechar via atalho ou mensagem)      */
+/* Controle do Side Panel (Abrir / Fechar + fallback para Drawer)      */
 /* ------------------------------------------------------------------ */
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -251,19 +251,30 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-function toggleSidePanelForWindow(windowId) {
-  if (typeof windowId !== 'number') return false;
+function closeNativeSidePanel(windowId) {
   const openPorts = sidePanelPorts.get(windowId);
-  if (openPorts && openPorts.size > 0) {
-    for (const port of openPorts) {
-      try {
-        port.postMessage({ type: 'CLOSE_SIDEPANEL' });
-      } catch (_) {}
-    }
-    return true;
+  if (!openPorts || openPorts.size === 0) return false;
+  for (const port of openPorts) {
+    try {
+      port.postMessage({ type: 'CLOSE_SIDEPANEL' });
+    } catch (_) {}
   }
-  chrome.sidePanel.open({ windowId }).catch(() => {});
   return true;
+}
+
+async function toggleSidePanelForWindow(windowId) {
+  if (typeof windowId !== 'number') return { ok: false, useDrawer: true };
+  if (closeNativeSidePanel(windowId)) {
+    return { ok: true, state: 'closed' };
+  }
+  try {
+    await chrome.sidePanel.open({ windowId });
+    return { ok: true, state: 'opened' };
+  } catch (_) {
+    // Quando disparado via keydown de página (sem gesto nativo de chrome.commands),
+    // sinaliza ao content.js para abrir o drawer flutuante da Capivara.
+    return { ok: false, useDrawer: true };
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -404,7 +415,6 @@ async function fetchNews() {
   await chrome.storage.local.set({ capi_seen_news: [...seen].slice(-200) });
 }
 
-// Somente mensagens vindas de fontes marcadas como "Importante" (ou do canal padrão Geral) passam aqui.
 async function handleTeamsNews(item) {
   const sources = await ensureDefaultImportantSource();
   const matched = findMatchingImportantSource(item, sources);
@@ -522,10 +532,20 @@ chrome.runtime.onStartup.addListener(async () => {
   triggerAutoBindOnAllTabs();
 });
 
-chrome.commands.onCommand.addListener(async (cmd) => {
+// Atalho nativo registrado no navegador (preserva gesto do usuário para abrir/fechar o Side Panel)
+chrome.commands.onCommand.addListener((cmd) => {
   if (cmd !== 'open-assistant') return;
-  const tab = await getActiveTab();
-  if (tab?.windowId) toggleSidePanelForWindow(tab.windowId);
+  const openWindows = [...sidePanelPorts.entries()].filter(([, set]) => set.size > 0);
+  if (openWindows.length > 0) {
+    for (const [winId] of openWindows) closeNativeSidePanel(winId);
+    return;
+  }
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    const winId = tabs?.[0]?.windowId;
+    if (typeof winId === 'number') {
+      chrome.sidePanel.open({ windowId: winId }).catch(() => {});
+    }
+  });
 });
 
 chrome.action.onClicked.addListener((tab) => {
@@ -578,15 +598,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'TOGGLE_SIDEPANEL': {
       const winId = sender?.tab?.windowId;
       if (typeof winId === 'number') {
-        sendResponse({ ok: toggleSidePanelForWindow(winId) });
+        toggleSidePanelForWindow(winId).then(sendResponse);
       } else {
-        getActiveTab().then((tab) => sendResponse({ ok: toggleSidePanelForWindow(tab?.windowId) }));
+        getActiveTab().then((tab) => toggleSidePanelForWindow(tab?.windowId).then(sendResponse));
       }
       return true;
     }
-    case 'OPEN_SHORTCUTS_PAGE':
-      chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }).then(() => sendResponse({ ok: true }));
-      return true;
     case 'CHECK_GITHUB_UPDATE':
       checkLatestVersionFromGitHub().then(sendResponse);
       return true;

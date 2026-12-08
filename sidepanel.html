@@ -15,7 +15,6 @@
     --mut: #94a3b8;
     --blue: #2563eb;
     --green: #16a34a;
-    --amber: #d97706;
   }
   * { box-sizing: border-box; }
   body {
@@ -30,14 +29,19 @@
   header img { width: 34px; height: 34px; border-radius: 10px; }
   header b { font-size: 15px; }
   header small { display: block; color: var(--mut); font-size: 11px; }
+  .pill {
+    font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--line); color: #93c5fd;
+  }
+  .pill.ok { background: #064e3b; border-color: #059669; color: #a7f3d0; }
 
   nav.tabs {
-    display: flex; gap: 4px; padding: 6px 10px; background: var(--card-alt);
+    display: flex; gap: 4px; padding: 6px 8px; background: var(--card-alt);
     border-bottom: 1px solid var(--line);
   }
   nav.tabs button {
     flex: 1; background: transparent; color: var(--mut); border: 1px solid transparent;
-    border-radius: 7px; padding: 5px 8px; font-size: 12px; font-weight: 600;
+    border-radius: 7px; padding: 5px 6px; font-size: 11.5px; font-weight: 600;
   }
   nav.tabs button.active {
     background: var(--card); color: var(--txt); border-color: var(--line);
@@ -105,6 +109,7 @@
   .form-grid { display: flex; flex-direction: column; gap: 6px; }
   .form-row { display: flex; gap: 6px; }
   .form-row > * { flex: 1; min-width: 0; }
+  label.field-lbl { font-size: 11.5px; font-weight: 600; color: var(--mut); }
 </style>
 </head>
 <body>
@@ -116,12 +121,14 @@
         <small id="ver">assistente do COPOM</small>
       </div>
     </div>
+    <span id="gemini-pill" class="pill">Gemini</span>
   </header>
 
   <nav class="tabs">
     <button class="active" data-tab="chat">Chat</button>
-    <button data-tab="important">Importantes (Teams)</button>
+    <button data-tab="important">Importantes</button>
     <button data-tab="shortcuts">Atalhos</button>
+    <button data-tab="gemini">Gemini</button>
   </nav>
 
   <!-- ABA 1: CHAT & CAIXA DE ENTRADA IMPORTANTE -->
@@ -190,8 +197,44 @@
     </div>
   </section>
 
+  <!-- ABA 4: CONEXÃO COM O GEMINI -->
+  <section id="view-gemini" class="view">
+    <div class="scroll-pane">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Conectar capi-delta ao Gemini</span>
+        </div>
+        <div class="muted">
+          Opção 1 (Direta): gere uma chave gratuita em <b>aistudio.google.com</b> e cole abaixo.
+          Opção 2 (Equipe): deixe a chave vazia para usar o endpoint Vercel configurado.
+        </div>
+        <form id="gem-form" class="form-grid">
+          <label class="field-lbl" for="gem-key">Chave API do Google AI Studio (opcional se usar servidor)</label>
+          <input id="gem-key" type="password" placeholder="AIza...">
+
+          <label class="field-lbl" for="gem-model">Modelo Gemini</label>
+          <select id="gem-model">
+            <option value="gemini-3.8-flash">gemini-3.8-flash (Rápido • Recomendado)</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+          </select>
+
+          <label class="field-lbl" for="gem-url">URL do Servidor Fallback (Vercel)</label>
+          <input id="gem-url" type="url" placeholder="https://copomplus.vercel.app/api/capi-chat">
+
+          <div class="form-row">
+            <button type="submit" class="ok sm">Salvar & Testar</button>
+            <button type="button" id="gem-clear" class="sec sm">Limpar Chave</button>
+          </div>
+          <small id="gem-status" class="muted"></small>
+        </form>
+      </div>
+    </div>
+  </section>
+
 <script src="config.js"></script>
 <script src="shortcuts.js"></script>
+<script src="gemini-client.js"></script>
 <script src="sidepanel.js"></script>
 </body>
 </html>

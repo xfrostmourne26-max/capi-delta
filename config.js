@@ -5,6 +5,7 @@ const DEFAULT_IMPORTANT_TEAMS_URL =
 
 const CAPI_CONFIG = {
   API_URL: 'https://copomplus.vercel.app/api/capi-chat',
+  DEFAULT_GEMINI_MODEL: 'gemini-3.5-flash-lite',
 
   // Allowlist de sites que a capivara pode abrir.
   SITES: {

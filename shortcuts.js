@@ -1,5 +1,4 @@
 // Gerenciador unificado de atalhos e keybindings do capi-delta.
-// Compartilhado entre content.js e sidepanel.js para evitar redundância.
 (() => {
   const STORAGE_KEY = 'capi_shortcuts_v1';
 
@@ -31,7 +30,7 @@
     {
       id: 'toggleAssistant',
       label: 'Chat Capivara (IA)',
-      description: 'Abre ou fecha o painel lateral do chat da capivara assistente.',
+      description: 'Abre ou fecha o chat da capivara assistente (Gemini).',
       defaultBinding: { alt: true, shift: true, ctrl: false, meta: false, code: 'KeyQ', key: 'Q' }
     }
   ];
@@ -116,7 +115,6 @@
     if (Boolean(e.ctrlKey) !== Boolean(binding.ctrl)) return false;
     if (Boolean(e.metaKey) !== Boolean(binding.meta)) return false;
 
-    // Suporte tanto para layout US (Quote) quanto teclado brasileiro ABNT2 (Backquote / '"' / "'")
     if (binding.code === 'Quote') {
       return (
         e.code === 'Quote' ||
@@ -165,8 +163,7 @@
   }
 
   function resetAllShortcuts() {
-    const defaults = getDefaultMap();
-    return saveShortcuts(defaults);
+    return saveShortcuts(getDefaultMap());
   }
 
   async function resetSingleShortcut(id) {
