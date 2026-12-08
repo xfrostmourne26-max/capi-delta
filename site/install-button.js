@@ -43,7 +43,7 @@ async function capiInstallOrUpdate(button) {
     setText('Nova versão — baixar');
     window.open(r.releaseUrl || CAPI.GITHUB_FALLBACK, '_blank', 'noopener');
   } else {
-    setText(`capi-delta v${ping.version} ✓ atualizada`);
+    setText(`Capi v${ping.version} ✓ atualizado`);
   }
 }
 
@@ -52,7 +52,7 @@ async function capiInstallOrUpdate(button) {
   if (!btn) return;
   const ping = await capiSend({ type: 'PING_EXTENSION' });
   btn.textContent = ping?.installed
-    ? `Atualizar capi-delta (v${ping.version})`
-    : 'Instalar capi-delta 🦫';
+    ? `Atualizar o Capi (v${ping.version})`
+    : 'Instalar o Capi 🦫';
   btn.addEventListener('click', () => capiInstallOrUpdate(btn));
 })();

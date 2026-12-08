@@ -1,7 +1,8 @@
-importScripts('config.js');
+importScripts('core.js');
 
 const DOUBLE_CLICK_MS = 400;
 const IMPORTANT_SOURCES_KEY = 'capi_important_sources';
+const LAST_UPDATE_NOTIFIED_KEY = 'capi_last_update_notified_version';
 
 const lastClickByTab = new Map();
 const pendingClickTimers = new Map();
@@ -179,14 +180,14 @@ async function ensureContentScriptReady(tabId) {
     if (pong?.ready) return true;
   } catch (_) {}
 
-  const files = ['config.js', 'shortcuts.js', 'gemini-client.js', 'content.js'];
+  const files = ['core.js', 'content.js'];
   try {
     await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
   } catch (_) {
     try {
       await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files });
     } catch (err) {
-      console.error('[capi-delta] Falha ao injetar content.js:', err);
+      console.error('[Capi] Falha ao injetar content.js:', err);
       return false;
     }
   }
@@ -306,7 +307,14 @@ async function getActiveTab() {
 
 const ACTIONS = {
   async open_site({ site, url }) {
-    const target = url || CAPI_CONFIG.SITES[site]?.url;
+    const siteEntry = site ? CAPI_CONFIG.SITES[site] : null;
+    const target = url || siteEntry?.url;
+    if (site && siteEntry && !siteEntry.url) {
+      return {
+        ok: false,
+        error: `Link de "${siteEntry.label}" ainda não foi configurado. Peça para preencherem a URL em core.js (CAPI_CONFIG.SITES.${site}).`
+      };
+    }
     if (!target || !isAllowedUrl(target)) return { ok: false, error: 'Site não permitido' };
     const tabs = await chrome.tabs.query({});
     const targetUrl = new URL(target);
@@ -331,24 +339,11 @@ const ACTIONS = {
     return { ok: true };
   },
 
-  async teams_message({ to, message }) {
-    const users = encodeURIComponent(String(to || '').trim());
-    const msg = encodeURIComponent(String(message || '').trim());
-    if (!users) {
-      await chrome.tabs.create({ url: CAPI_CONFIG.TEAMS_NEWS.URL });
-      return { ok: true, note: 'Canal importante aberto no Teams.' };
-    }
-    await chrome.tabs.create({
-      url: `https://teams.cloud.microsoft/l/chat/0/0?users=${users}&message=${msg}`
-    });
-    return { ok: true, note: 'Mensagem privada preparada no Teams. Confirme o envio.' };
-  },
-
   async notify({ title, message }) {
     await chrome.notifications.create({
       type: 'basic',
       iconUrl: 'icons/icon-128.png',
-      title: String(title || 'capi-delta').slice(0, 80),
+      title: String(title || 'Capi').slice(0, 80),
       message: String(message || '').slice(0, 300)
     });
     return { ok: true };
@@ -382,38 +377,32 @@ async function runAction(name, args) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Notícias RSS (opcional) & Mensagens Importantes do Teams            */
+/* Aviso proativo de nova versão (verificação periódica em segundo plano) */
 /* ------------------------------------------------------------------ */
 
-async function fetchNews() {
-  const feeds = CAPI_CONFIG.NEWS_FEEDS || [];
-  if (!feeds.length) return;
-  const { capi_seen_news = [] } = await chrome.storage.local.get('capi_seen_news');
-  const seen = new Set(capi_seen_news);
+async function checkForUpdateInBackground() {
+  const result = await smartUpdate();
+  // Se já atualizou sozinha via loja (updateViaStore), não precisa avisar nada.
+  if (result?.updating) return;
+  if (!result?.updateAvailable) return;
 
-  for (const feed of feeds) {
-    try {
-      const xml = await (await fetch(feed, { cache: 'no-store' })).text();
-      const items = [...xml.matchAll(/<item[\s\S]*?<\/item>|<entry[\s\S]*?<\/entry>/g)].slice(0, 5);
-      for (const [block] of items) {
-        const title = (block.match(/<title[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/) || [])[1]?.trim();
-        const link = (block.match(/<link[^>]*>([^<]+)<\/link>/) || block.match(/<link[^>]*href="([^"]+)"/) || [])[1]?.trim();
-        const id = link || title;
-        if (!title || seen.has(id)) continue;
-        seen.add(id);
-        await chrome.notifications.create(`news:${id}`.slice(0, 200), {
-          type: 'basic',
-          iconUrl: 'icons/icon-128.png',
-          title: '🦫 capi-delta — novidade',
-          message: title.slice(0, 250)
-        });
-      }
-    } catch (err) {
-      console.warn('[capi-delta] feed falhou:', feed, err?.message);
-    }
-  }
-  await chrome.storage.local.set({ capi_seen_news: [...seen].slice(-200) });
+  const { [LAST_UPDATE_NOTIFIED_KEY]: lastNotified } = await chrome.storage.local.get(
+    LAST_UPDATE_NOTIFIED_KEY
+  );
+  if (lastNotified === result.latestVersion) return; // já avisamos dessa versão
+
+  await chrome.storage.local.set({ [LAST_UPDATE_NOTIFIED_KEY]: result.latestVersion });
+  await chrome.notifications.create(`capi-update:${result.latestVersion}`, {
+    type: 'basic',
+    iconUrl: 'icons/icon-128.png',
+    title: '🦫 Nova versão do Capi disponível!',
+    message: `v${result.latestVersion} já está pronta. Clique aqui para baixar.`
+  });
 }
+
+/* ------------------------------------------------------------------ */
+/* Mensagens Importantes do Teams                                      */
+/* ------------------------------------------------------------------ */
 
 async function handleTeamsNews(item) {
   const sources = await ensureDefaultImportantSource();
@@ -480,14 +469,13 @@ chrome.notifications.onClicked.addListener((id) => {
     ACTIONS.open_site({ url: targetUrl });
     return;
   }
-  if (id.startsWith('news:')) {
-    const link = id.slice(5);
-    if (/^https?:\/\//i.test(link)) chrome.tabs.create({ url: link });
+  if (id.startsWith('capi-update:')) {
+    chrome.tabs.create({ url: GITHUB_RELEASES_URL });
   }
 });
 
 chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === 'capi-news') fetchNews();
+  if (a.name === 'capi-update-check') checkForUpdateInBackground();
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -511,14 +499,14 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   await syncImportantBadge();
   ensureTeamsNewsTab();
 
-  chrome.alarms.create('capi-news', { periodInMinutes: Math.max(15, CAPI_CONFIG.NEWS_EVERY_MINUTES || 60) });
+  chrome.alarms.create('capi-update-check', { periodInMinutes: 360 }); // a cada 6h
   await triggerAutoBindOnAllTabs();
 
   if (details.reason === 'update') {
     chrome.notifications.create({
       type: 'basic',
       iconUrl: 'icons/icon-128.png',
-      title: '🦫 capi-delta atualizada',
+      title: '🦫 Capi atualizado',
       message: `Agora na versão ${chrome.runtime.getManifest().version}.`
     });
   }
@@ -528,8 +516,9 @@ chrome.runtime.onStartup.addListener(async () => {
   await ensureDefaultImportantSource();
   await syncImportantBadge();
   ensureTeamsNewsTab();
-  chrome.alarms.create('capi-news', { periodInMinutes: Math.max(15, CAPI_CONFIG.NEWS_EVERY_MINUTES || 60) });
+  chrome.alarms.create('capi-update-check', { periodInMinutes: 360 });
   triggerAutoBindOnAllTabs();
+  checkForUpdateInBackground();
 });
 
 // Atalho nativo registrado no navegador (preserva gesto do usuário para abrir/fechar o Side Panel)
@@ -638,7 +627,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
       sendResponse({
         ok: true,
         installed: true,
-        name: 'capi-delta',
+        name: 'Capi',
         version: chrome.runtime.getManifest().version,
         origin: sender?.origin || ''
       });

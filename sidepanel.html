@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>capi-delta</title>
+<title>Capi</title>
 <style>
   :root {
     color-scheme: dark;
@@ -115,20 +115,20 @@
 <body>
   <header>
     <div class="brand">
-      <img src="icons/icon-128.png" alt="capi-delta">
+      <img src="icons/icon-128.png" alt="Capi">
       <div>
-        <b>capi-delta</b>
+        <b>Capi</b>
         <small id="ver">assistente do COPOM</small>
       </div>
     </div>
-    <span id="gemini-pill" class="pill">Gemini</span>
+    <span id="gemini-pill" class="pill">IA</span>
   </header>
 
   <nav class="tabs">
     <button class="active" data-tab="chat">Chat</button>
     <button data-tab="important">Importantes</button>
     <button data-tab="shortcuts">Atalhos</button>
-    <button data-tab="gemini">Gemini</button>
+    <button data-tab="gemini">IA</button>
   </nav>
 
   <!-- ABA 1: CHAT & CAIXA DE ENTRADA IMPORTANTE -->
@@ -139,10 +139,11 @@
       <button data-q="Abrir o CopomPlus">Abrir CopomPlus</button>
       <button data-q="Abrir o canal importante do Teams">Teams Importante</button>
       <button data-q="Colar o texto do CopomPlus no SADE">Colar no SADE</button>
+      <button data-q="Preciso de suporte">Suporte</button>
       <button data-q="Verificar atualização da extensão">Atualizar</button>
     </div>
     <form id="f">
-      <input id="q" placeholder="Peça algo à capivara…" autocomplete="off">
+      <input id="q" placeholder="Peça algo ao Capi…" autocomplete="off">
       <button type="submit">Enviar</button>
     </form>
   </section>
@@ -155,7 +156,7 @@
           <span class="card-title">Adicionar Importante (Teams)</span>
         </div>
         <div class="muted">
-          Somente o canal padrão (Geral) e os links, contatos, membros, grupos ou chats adicionados aqui exibem avisos no capi-delta.
+          Somente o canal padrão (Geral) e os links, contatos, membros, grupos ou chats adicionados aqui exibem avisos no Capi.
         </div>
         <form id="imp-form" class="form-grid">
           <div class="form-row">
@@ -202,7 +203,7 @@
     <div class="scroll-pane">
       <div class="card">
         <div class="card-head">
-          <span class="card-title">Conectar capi-delta ao Gemini</span>
+          <span class="card-title">Conectar o Capi à IA</span>
         </div>
         <div class="muted">
           Opção 1 (Direta): gere uma chave gratuita em <b>aistudio.google.com</b> e cole abaixo.
@@ -212,11 +213,12 @@
           <label class="field-lbl" for="gem-key">Chave API do Google AI Studio (opcional se usar servidor)</label>
           <input id="gem-key" type="password" placeholder="AIza...">
 
-          <label class="field-lbl" for="gem-model">Modelo Gemini</label>
+          <label class="field-lbl" for="gem-model">Modelo de IA</label>
           <select id="gem-model">
-            <option value="gemini-3.8-flash">gemini-3.8-flash (Rápido • Recomendado)</option>
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Grátis • Recomendado)</option>
+            <option value="gemini-3.8-flash">gemini-3.8-flash (mais capaz)</option>
+            <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
             <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
           </select>
 
           <label class="field-lbl" for="gem-url">URL do Servidor Fallback (Vercel)</label>
@@ -232,9 +234,7 @@
     </div>
   </section>
 
-<script src="config.js"></script>
-<script src="shortcuts.js"></script>
-<script src="gemini-client.js"></script>
+<script src="core.js"></script>
 <script src="sidepanel.js"></script>
 </body>
 </html>

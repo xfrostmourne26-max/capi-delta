@@ -38,7 +38,7 @@ document.querySelectorAll('nav.tabs button').forEach((btn) => {
 /* Chat da Capivara (sincronizado com Gemini)                          */
 /* ------------------------------------------------------------------ */
 
-const NEEDS_CONFIRM = new Set(['open_site', 'teams_message', 'paste_to_sade']);
+const NEEDS_CONFIRM = new Set(['open_site', 'paste_to_sade']);
 
 function add(text, cls) {
   const d = document.createElement('div');
@@ -85,6 +85,18 @@ async function send(text) {
   hist.push({ role: 'user', text });
   if (Gemini) await Gemini.saveHistory(hist);
 
+  // 1) Resposta rápida e grátis por palavra-chave (sem IA), antes de gastar Gemini.
+  const faqHit = window.CapiFAQ ? window.CapiFAQ.match(text) : null;
+  if (faqHit) {
+    add(faqHit.answer, 'bot');
+    hist.push({ role: 'model', text: faqHit.answer });
+    if (Gemini) await Gemini.saveHistory(hist);
+    if (faqHit.siteKey) addAction({ name: 'open_site', args: { site: faqHit.siteKey } });
+    if (faqHit.action) addAction(faqHit.action);
+    return;
+  }
+
+  // 2) Sem palavra-chave reconhecida: pergunta para a IA (Gemini, grátis).
   const thinking = add('🦫 …', 'bot');
   try {
     const data = await Gemini.askGemini(hist);
@@ -93,7 +105,7 @@ async function send(text) {
     if (Gemini) await Gemini.saveHistory(hist);
     (data.actions || []).slice(0, 3).forEach(addAction);
   } catch (err) {
-    thinking.textContent = `Não consegui falar com o Gemini (${err.message}). Abra a aba "Gemini" acima para configurar sua chave API.`;
+    thinking.textContent = `Não consegui falar com a IA (${err.message}). Abra a aba "IA" acima para configurar sua chave API.`;
   }
 }
 
@@ -119,12 +131,12 @@ async function syncGeminiTab() {
   const pill = document.getElementById('gemini-pill');
 
   if (keyEl) keyEl.value = s.apiKey || '';
-  if (modelEl) modelEl.value = s.model || 'gemini-3.8-flash';
+  if (modelEl) modelEl.value = s.model || 'gemini-3.5-flash-lite';
   if (urlEl) urlEl.value = s.serverUrl || CAPI_CONFIG.API_URL;
 
   if (pill) {
     if (s.apiKey) {
-      pill.textContent = `Gemini • ${s.model}`;
+      pill.textContent = `IA • ${s.model}`;
       pill.classList.add('ok');
     } else {
       pill.textContent = 'Via Servidor';
@@ -144,7 +156,7 @@ document.getElementById('gem-form')?.addEventListener('submit', async (e) => {
   await Gemini.saveSettings({ apiKey, model, serverUrl });
   await syncGeminiTab();
 
-  if (statusEl) statusEl.textContent = 'Testando conexão com o Gemini…';
+  if (statusEl) statusEl.textContent = 'Testando conexão com a IA…';
   try {
     const test = await Gemini.askGemini([{ role: 'user', text: 'Responda apenas: OK' }]);
     if (statusEl) statusEl.textContent = `✓ Conectado! Resposta: ${test.reply || 'OK'}`;
@@ -439,7 +451,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const hist = Gemini ? await Gemini.loadHistory() : [];
   if (!hist.length) {
     add(
-      'Oi! Sou a capi-delta 🦫 Posso abrir o SADE/CopomPlus, acompanhar o canal importante do Teams e colar dados no SADE. O que você precisa?',
+      'Oi! Sou o Capi 🦫 Posso abrir o SADE/CopomPlus, acompanhar o canal importante do Teams e colar dados no SADE. O que você precisa?',
       'bot'
     );
   } else {

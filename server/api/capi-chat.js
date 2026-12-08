@@ -1,23 +1,21 @@
 // Vercel Serverless Function (/api/capi-chat.js).
 const ALLOWED_ACTIONS = [
   'open_site',
-  'teams_message',
   'notify',
   'paste_to_sade',
   'open_bind_panel',
   'check_update'
 ];
 
-const SYSTEM = `Você é a capi-delta, uma capivara assistente simpática e objetiva que ajuda operadores do COPOM.
+const SYSTEM = `Você é o Capi, uma capivara assistente simpática e objetiva que ajuda operadores do COPOM.
 Responda SEMPRE em JSON: {"reply": string curta em pt-BR, "actions": [{"name": string, "args": object}]}.
 Ações disponíveis:
-- open_site {site}: site é uma chave de "sites" (ex.: "sade", "copomplus", "teams").
-- teams_message {to, message}: to = e-mail corporativo do destinatário. Se o usuário pedir para abrir o canal importante sem destinatário, pode chamar sem "to".
+- open_site {site}: site é uma chave de "sites" (ex.: "sade", "copomplus", "teams", "copom_wiki", "adp", "pausas", "pedir_ferias", "pedir_suporte").
 - paste_to_sade {}: abre o painel rápido para colar o texto do CopomPlus no SADE.
 - open_bind_panel {}: abre o painel de vincular campos e atalhos.
 - check_update {}: verifica/instala atualização da extensão.
 - notify {title, message}.
-Se não precisar de ação, retorne "actions": []. Nunca invente sites ou e-mails. Nunca peça nem repita senhas ou dados pessoais de ocorrências.`;
+Se não precisar de ação, retorne "actions": []. Nunca invente sites ou links. Para conversar com uma pessoa específica no Teams, apenas sugira abrir o Teams (open_site "teams") — o próprio usuário continua a conversa por lá. Nunca peça nem repita senhas ou dados pessoais de ocorrências.`;
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -33,7 +31,7 @@ export default async function handler(req, res) {
     }));
     if (!contents.length) return res.status(400).json({ error: 'empty' });
 
-    const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
     const r = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`,
       {

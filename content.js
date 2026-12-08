@@ -1352,16 +1352,16 @@
     const titleWrap = document.createElement('div');
     titleWrap.className = 'capi-title-wrap';
     const title = document.createElement('strong');
-    title.textContent = '🦫 capi-delta';
+    title.textContent = '🦫 Capi';
     const statusPill = document.createElement('span');
     statusPill.className = 'capi-status-pill';
-    statusPill.textContent = 'Gemini';
+    statusPill.textContent = 'IA';
     titleWrap.append(title, statusPill);
 
     const headerBtns = document.createElement('div');
     headerBtns.style.cssText = 'display:flex;align-items:center;gap:5px;';
 
-    const btnCfg = makeBtn('Config. Gemini', '#334155', 'btn-sm');
+    const btnCfg = makeBtn('Config. IA', '#334155', 'btn-sm');
     const closeBtn = document.createElement('button');
     closeBtn.className = 'close-btn';
     closeBtn.textContent = '×';
@@ -1378,30 +1378,30 @@
 
     const cfgHint = document.createElement('div');
     cfgHint.style.cssText = 'font-size:11px;color:#94a3b8;line-height:1.3;';
-    cfgHint.textContent = 'Cole sua chave gratuita do Google AI Studio (aistudio.google.com) para conectar direto ao Gemini:';
+    cfgHint.textContent = 'Cole sua chave gratuita do Google AI Studio (aistudio.google.com) para conectar direto à IA (Gemini):';
 
     const keyInput = document.createElement('input');
     keyInput.type = 'password';
-    keyInput.placeholder = 'Chave API Gemini (AIza...)';
+    keyInput.placeholder = 'Chave API da IA (AIza...)';
 
     const modelSelect = document.createElement('select');
-    ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-pro'].forEach((m) => {
+    ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'].forEach((m) => {
       const opt = document.createElement('option');
       opt.value = m;
       opt.textContent = `Modelo: ${m}`;
       modelSelect.appendChild(opt);
     });
 
-    const btnSaveCfg = makeBtn('Salvar & Conectar Gemini', '#16a34a');
+    const btnSaveCfg = makeBtn('Salvar & Conectar IA', '#16a34a');
     cfgBox.append(cfgHint, keyInput, modelSelect, btnSaveCfg);
 
     syncDrawerGeminiStatusFn = async () => {
       if (!Gemini) return;
       const s = await Gemini.loadSettings();
       keyInput.value = s.apiKey || '';
-      modelSelect.value = s.model || 'gemini-3.8-flash';
+      modelSelect.value = s.model || 'gemini-3.5-flash-lite';
       if (s.apiKey) {
-        statusPill.textContent = `Gemini • ${s.model}`;
+        statusPill.textContent = `IA • ${s.model}`;
         statusPill.className = 'capi-status-pill ok';
       } else {
         statusPill.textContent = 'Servidor Vercel';
@@ -1419,7 +1419,7 @@
       await Gemini.saveSettings({ apiKey: keyInput.value, model: modelSelect.value });
       await syncDrawerGeminiStatusFn();
       cfgBox.style.display = 'none';
-      showToast('Configuração do Gemini salva!');
+      showToast('Configuração da IA salva!');
     });
 
     const logEl = document.createElement('div');
@@ -1435,7 +1435,7 @@
     };
 
     const appendAction = (a) => {
-      const NEEDS_CONFIRM = new Set(['open_site', 'teams_message', 'paste_to_sade']);
+      const NEEDS_CONFIRM = new Set(['open_site', 'paste_to_sade']);
       const exec = () => {
         if (a.name === 'paste_to_sade') {
           toggleQuickBarModal();
@@ -1481,6 +1481,18 @@
       hist.push({ role: 'user', text });
       await Gemini.saveHistory(hist);
 
+      // 1) Resposta rápida e grátis por palavra-chave (sem IA), antes de gastar Gemini.
+      const faqHit = window.CapiFAQ ? window.CapiFAQ.match(text) : null;
+      if (faqHit) {
+        appendMsg(faqHit.answer, 'bot');
+        hist.push({ role: 'model', text: faqHit.answer });
+        await Gemini.saveHistory(hist);
+        if (faqHit.siteKey) appendAction({ name: 'open_site', args: { site: faqHit.siteKey } });
+        if (faqHit.action) appendAction(faqHit.action);
+        return;
+      }
+
+      // 2) Sem palavra-chave reconhecida: pergunta para a IA (Gemini, grátis).
       const thinking = appendMsg('🦫 …', 'bot');
       try {
         const data = await Gemini.askGemini(hist);
@@ -1489,7 +1501,7 @@
         await Gemini.saveHistory(hist);
         (data.actions || []).forEach(appendAction);
       } catch (err) {
-        thinking.textContent = `Não consegui conectar ao Gemini (${err.message}). Clique em "Config. Gemini" acima para inserir sua chave API.`;
+        thinking.textContent = `Não consegui conectar à IA (${err.message}). Clique em "Config. IA" acima para inserir sua chave API.`;
       }
     };
 
@@ -1499,7 +1511,8 @@
       ['Abrir SADE', 'Abrir o SADE'],
       ['CopomPlus', 'Abrir o CopomPlus'],
       ['Teams Importante', 'Abrir o canal importante do Teams'],
-      ['Colar no SADE', 'Colar o texto do CopomPlus no SADE']
+      ['Colar no SADE', 'Colar o texto do CopomPlus no SADE'],
+      ['Suporte', 'Preciso de suporte']
     ].forEach(([label, prompt]) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -1512,7 +1525,7 @@
     formEl.id = 'capi-chat-form';
     const inputEl = document.createElement('input');
     inputEl.id = 'capi-chat-input';
-    inputEl.placeholder = 'Fale com a capivara (Gemini)…';
+    inputEl.placeholder = 'Fale com o Capi (IA)…';
     inputEl.autocomplete = 'off';
     const sendBtn = makeBtn('Enviar', '#2563eb');
     sendBtn.type = 'submit';
@@ -1536,7 +1549,7 @@
       const hist = Gemini ? await Gemini.loadHistory() : [];
       if (!hist.length) {
         appendMsg(
-          'Oi! Sou a capi-delta 🦫 Conectada ao Gemini para ajudar no SADE, CopomPlus e avisos importantes do Teams.',
+          'Oi! Sou o Capi 🦫 Conectado à IA para ajudar no SADE, CopomPlus e avisos importantes do Teams.',
           'bot'
         );
       } else {

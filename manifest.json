@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "capi-delta",
-  "version": "2.2.4",
-  "description": "capi-delta: a capivara assistente que integra o CopomPlus, o SADE, o Microsoft Teams e os demais sistemas do COPOM.",
+  "name": "Capi",
+  "version": "3.0.0",
+  "description": "Capi: a capivara assistente que integra o CopomPlus, o SADE, o Microsoft Teams e os demais sistemas do COPOM.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -19,6 +19,9 @@
   ],
   "host_permissions": [
     "https://copomplus.vercel.app/*",
+    "https://copom-wiki.vercel.app/*",
+    "https://analyst-relief-app.lovable.app/*",
+    "https://login.microsoftonline.com/*",
     "https://generativelanguage.googleapis.com/*",
     "<all_urls>"
   ],
@@ -28,7 +31,7 @@
     ]
   },
   "action": {
-    "default_title": "capi-delta | 1 clique: Colar | 2 cliques: Vincular",
+    "default_title": "Capi | 1 clique: Colar | 2 cliques: Vincular",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"
@@ -39,12 +42,13 @@
       "suggested_key": {
         "default": "Alt+Shift+Q"
       },
-      "description": "Abrir ou fechar o chat da capivara assistente"
+      "description": "Abrir ou fechar o chat do Capi"
     }
   },
   "side_panel": {
     "default_path": "sidepanel.html"
   },
+  "options_page": "sidepanel.html",
   "background": {
     "service_worker": "background.js"
   },
@@ -54,9 +58,7 @@
         "<all_urls>"
       ],
       "js": [
-        "config.js",
-        "shortcuts.js",
-        "gemini-client.js",
+        "core.js",
         "content.js"
       ],
       "run_at": "document_idle",
@@ -68,7 +70,7 @@
         "https://teams.cloud.microsoft/*"
       ],
       "js": [
-        "config.js",
+        "core.js",
         "teams-news.js"
       ],
       "run_at": "document_idle",
