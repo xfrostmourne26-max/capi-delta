@@ -149,6 +149,8 @@
   let boundDocsForPicker = [];
   const observedFormDocs = new WeakSet();
   const keyboundDocs = new WeakSet();
+  let isTransferring = false;
+  let lastShortcutExecAt = 0;
 
   /* ------------------------------------------------------------------ */
   /* Utilitários de texto e formatação                                   */
@@ -1261,23 +1263,90 @@
     });
   }
 
+  function escapeRegExp(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function normalizeForMatch(str) {
+    return stripLineBreaks(str)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  /**
+   * Remove ocorrências duplicadas de numero, bairro e municipio de dentro do `endereco`
+   * para que cada informação apareça apenas uma vez no resultado final.
+   */
+  function sanitizeEndereco(rawEndereco, { numero = '', bairro = '', municipio = '' } = {}) {
+    let addr = cleanRedundantRegion(rawEndereco, true);
+    if (!addr) return '';
+
+    addr = addr.replace(/\s*[\/-]\s*(?:PR|PARANA)\b.*$/i, '').trim();
+
+    const extraParts = [municipio, bairro, numero]
+      .map((v) => cleanRedundantRegion(v, true))
+      .filter(Boolean);
+
+    for (const part of extraParts) {
+      const escaped = escapeRegExp(part);
+      const tokenRegex = new RegExp(
+        `(?:^|[\\s,;/\\-]+)${escaped}(?=$|[\\s,;/\\-]+)`,
+        'gi'
+      );
+      addr = addr.replace(tokenRegex, ' ');
+    }
+
+    return addr
+      .replace(/\s*([,;/\-])\s*(?:[,;/\-]\s*)+/g, '$1 ')
+      .replace(/\s*,\s*/g, ', ')
+      .replace(/^[\s,;/\-]+|[\s,;/\-]+$/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
   function buildFormattedParts(includeCopomPlus = true, latestCpText = '') {
-    const getVal = (k, isLocation = false) => {
+    const readBound = (k, isLocation = false) => {
       if (!bindings[k]) return '';
       const el = queryElementByDescriptor(bindings[k]);
       if (!el) return '';
-      return applyCase(cleanRedundantRegion(readElementValue(el), isLocation));
+      return cleanRedundantRegion(readElementValue(el), isLocation);
     };
 
-    const parts = [
-      getVal('nome'),
-      getVal('contato'),
-      getVal('municipio', true),
-      getVal('endereco', true),
-      getVal('numero'),
-      getVal('bairro', true),
-      getVal('complemento', true)
-    ].filter(Boolean);
+    const nomeRaw = readBound('nome', false);
+    const contatoRaw = readBound('contato', false);
+    const municipioRaw = readBound('municipio', true);
+    const numeroRaw = readBound('numero', false);
+    const bairroRaw = readBound('bairro', true);
+    const enderecoSanitized = sanitizeEndereco(readBound('endereco', true), {
+      numero: numeroRaw,
+      bairro: bairroRaw,
+      municipio: municipioRaw
+    });
+    const complementoRaw = readBound('complemento', true);
+
+    const candidateParts = [
+      nomeRaw,
+      contatoRaw,
+      municipioRaw,
+      enderecoSanitized,
+      numeroRaw,
+      bairroRaw,
+      complementoRaw
+    ];
+
+    const seenNormalized = new Set();
+    const parts = [];
+
+    for (const raw of candidateParts) {
+      const formatted = applyCase(raw);
+      if (!formatted) continue;
+      const normKey = normalizeForMatch(formatted);
+      if (seenNormalized.has(normKey)) continue;
+      seenNormalized.add(normKey);
+      parts.push(formatted);
+    }
 
     if (includeCopomPlus) {
       const cp = applyCase(cleanRedundantRegion(latestCpText, false));
@@ -1287,52 +1356,100 @@
     return parts;
   }
 
-  function escapeRegExp(str) {
-    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
+  /**
+   * Garante que "COLAR SÓ SADE" nunca duplique o cabeçalho do SADE caso o usuário clique
+   * mais de uma vez ou o campo DESCRIÇÃO já comece com os dados do SADE (mesmo com
+   * pequenas diferenças de formatação ou separador).
+   */
   function prependWithoutDuplicateBlock(existingRaw, sadeParts, sep) {
     const sadeBlock = sadeParts.join(sep).trim();
     const cleanedExisting = applyCase(existingRaw || '');
     if (!sadeBlock) return cleanedExisting;
     if (!cleanedExisting) return sadeBlock;
 
+    // 1. Checa se já começa exatamente com o bloco atual
     const sepTrim = escapeRegExp(sep.trim());
     const alreadyAtStartRx = new RegExp(`^${escapeRegExp(sadeBlock)}(?:\\s*${sepTrim}\\s*|$)`, 'i');
     if (alreadyAtStartRx.test(cleanedExisting)) {
       return cleanedExisting;
     }
 
+    // 2. Se o texto existente começa com um bloco SADE anterior (ex: antes da limpeza de ",CURITIBA"
+    // ou com outro separador), remove o cabeçalho antigo e mantém apenas o relato/texto posterior.
+    const allSeparatorsRx = /\s*(?:\||;|•|\/|\s-\s)\s*/;
+    const segments = cleanedExisting.split(allSeparatorsRx).map((s) => s.trim()).filter(Boolean);
+
+    if (segments.length >= 2) {
+      const knownKeys = new Set(sadeParts.map((p) => normalizeForMatch(p)));
+      const anchorKeys = new Set(
+        [sadeParts[0], sadeParts[1], sadeParts[2]].filter(Boolean).map((p) => normalizeForMatch(p))
+      );
+
+      let matchedPrefixCount = 0;
+      let hitAnchor = false;
+
+      for (let i = 0; i < segments.length; i++) {
+        const segNorm = normalizeForMatch(segments[i]);
+        const isKnownExact = knownKeys.has(segNorm);
+        // Também reconhece endereço antigo antes da remoção de ",MUNICIPIO"
+        const isOldCompositeAddr =
+          sadeParts[3] &&
+          segNorm.startsWith(normalizeForMatch(sadeParts[3])) &&
+          segNorm.length <= normalizeForMatch(sadeParts[3]).length + 45;
+
+        if (isKnownExact || isOldCompositeAddr) {
+          matchedPrefixCount++;
+          if (anchorKeys.has(segNorm)) hitAnchor = true;
+        } else {
+          break;
+        }
+      }
+
+      if (matchedPrefixCount >= 2 && hitAnchor) {
+        const remainingTail = segments.slice(matchedPrefixCount).join(sep).trim();
+        return remainingTail ? applyCase(`${sadeBlock}${sep}${remainingTail}`) : sadeBlock;
+      }
+    }
+
     return applyCase(`${sadeBlock}${sep}${cleanedExisting}`);
   }
 
   async function transferToDescricao(includeCopomPlus = true) {
-    autoDetectSadeFields();
+    if (isTransferring) return;
+    isTransferring = true;
 
-    const descEl = bindings.descricao ? queryElementByDescriptor(bindings.descricao) : null;
-    if (!descEl) {
-      showToast('Vincule "DESCRIÇÃO" (2 cliques no ícone ou Alt+Shift+V).');
-      return;
+    try {
+      autoDetectSadeFields();
+
+      const descEl = bindings.descricao ? queryElementByDescriptor(bindings.descricao) : null;
+      if (!descEl) {
+        showToast('Vincule "DESCRIÇÃO" (2 cliques no ícone ou Alt+Shift+V).');
+        return;
+      }
+
+      const latestCp = includeCopomPlus ? await getLatestCopomPlusText() : '';
+      const newParts = buildFormattedParts(includeCopomPlus, latestCp);
+      if (!newParts.length) {
+        showToast('Nenhum dado para colar.');
+        return;
+      }
+
+      const sep = formatSeparator(separator);
+      const savedExistingText = readElementValue(descEl);
+
+      const finalOutput = includeCopomPlus
+        ? applyCase(newParts.join(sep).trim())
+        : prependWithoutDuplicateBlock(savedExistingText, newParts, sep);
+
+      clearElementValue(descEl);
+      writeElementValue(descEl, finalOutput);
+
+      showToast(includeCopomPlus ? 'Colado SADE + CopomPlus!' : 'Colado SÓ SADE antes do texto!');
+    } finally {
+      setTimeout(() => {
+        isTransferring = false;
+      }, 250);
     }
-
-    const latestCp = includeCopomPlus ? await getLatestCopomPlusText() : '';
-    const newParts = buildFormattedParts(includeCopomPlus, latestCp);
-    if (!newParts.length) {
-      showToast('Nenhum dado para colar.');
-      return;
-    }
-
-    const sep = formatSeparator(separator);
-    const savedExistingText = readElementValue(descEl);
-
-    const finalOutput = includeCopomPlus
-      ? applyCase(newParts.join(sep).trim())
-      : prependWithoutDuplicateBlock(savedExistingText, newParts, sep);
-
-    clearElementValue(descEl);
-    writeElementValue(descEl, finalOutput);
-
-    showToast(includeCopomPlus ? 'Colado SADE + CopomPlus!' : 'Colado SÓ SADE antes do texto!');
   }
 
   /* ------------------------------------------------------------------ */
@@ -1372,7 +1489,6 @@
     headerBtns.append(btnCfg, closeBtn);
     header.append(titleWrap, headerBtns);
 
-    // Painel inline para configurar chave API do Google AI Studio ou URL do servidor
     const cfgBox = document.createElement('div');
     cfgBox.id = 'capi-gemini-cfg';
 
@@ -1481,7 +1597,6 @@
       hist.push({ role: 'user', text });
       await Gemini.saveHistory(hist);
 
-      // 1) Resposta rápida e grátis por palavra-chave (sem IA), antes de gastar Gemini.
       const faqHit = window.CapiFAQ ? window.CapiFAQ.match(text) : null;
       if (faqHit) {
         appendMsg(faqHit.answer, 'bot');
@@ -1492,7 +1607,6 @@
         return;
       }
 
-      // 2) Sem palavra-chave reconhecida: pergunta para a IA (Gemini, grátis).
       const thinking = appendMsg('🦫 …', 'bot');
       try {
         const data = await Gemini.askGemini(hist);
@@ -1543,7 +1657,6 @@
     shadowRoot.appendChild(chatDrawerEl);
     makeDraggable(chatDrawerEl, header);
 
-    // Carrega histórico e mensagens importantes não lidas
     (async () => {
       await syncDrawerGeminiStatusFn();
       const hist = Gemini ? await Gemini.loadHistory() : [];
@@ -1572,7 +1685,7 @@
     })();
 
     return chatDrawerEl;
-}
+  }
 
   /* ------------------------------------------------------------------ */
   /* Abertura / Alternância dos Modais e Ações de Atalho                 */
@@ -1602,14 +1715,11 @@
     const drawer = buildChatDrawer();
     const drawerVisible = drawer.style.display === 'flex';
 
-    // Se o drawer na página já está aberto, fecha imediatamente
     if (drawerVisible) {
       drawer.style.display = 'none';
       return;
     }
 
-    // Tenta alternar o Side Panel nativo; se o navegador exigir gesto nativo de comando,
-    // abre o drawer flutuante da Capivara na própria página.
     chrome.runtime.sendMessage({ type: 'TOGGLE_SIDEPANEL' }, (res) => {
       void chrome.runtime.lastError;
       if (res?.ok) return;
@@ -1626,6 +1736,10 @@
       window.top.postMessage({ __capiShortcutAction: actionId }, '*');
       return;
     }
+
+    const now = Date.now();
+    if (now - lastShortcutExecAt < 250) return;
+    lastShortcutExecAt = now;
 
     switch (actionId) {
       case 'toggleQuickBar':
@@ -1982,6 +2096,8 @@
   /* ------------------------------------------------------------------ */
 
   async function handleGlobalKeydown(e) {
+    if (e.repeat) return;
+
     if (e.key === 'Escape') {
       if (recordingShortcutId) {
         e.preventDefault();
