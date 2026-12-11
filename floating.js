@@ -1,0 +1,90 @@
+// Capivara flutuante + balão de fala.
+(() => {
+  if (window !== window.top || window.__capiFloat) return;
+  window.__capiFloat = true;
+  // Frases do balão: edite à vontade.
+  const FALAS = {
+    msg: (n, onde) => `Ei, humano! ${n} mensagem(ns) nova(s) em ${onde}. Vai ler antes que a chefia pergunte 👀`,
+    update: (v) => `Saiu a versão ${v}. Me atualiza, vai? Tô me sentindo ultrapassada 🦫`
+  };
+  // Pedido do site CopHub: usar a aba do Teams.
+  if (CAPI_CONFIG.HUB_HOSTS.includes(location.hostname)) {
+    document.documentElement.dataset.capiVersion = chrome.runtime.getManifest().version;
+    window.addEventListener('message', (e) => {
+      if (e.source !== window || e.data?.source !== 'cophub' || e.data.type !== 'open-teams') return;
+      chrome.runtime.sendMessage({ type: 'OPEN_TEAMS' }, (res) => {
+        window.postMessage({ source: 'capi-teams', ok: Boolean(res?.ok) }, location.origin);
+      });
+    });
+  }
+  const host = document.createElement('div');
+  const root = host.attachShadow({ mode: 'open' });
+  root.innerHTML = `<style>
+    button{all:initial;cursor:pointer;position:fixed;left:14px;bottom:14px;z-index:2147483646}
+    img{width:48px;height:48px;border-radius:50%;box-shadow:0 4px 14px #0006;display:block}
+    #b{position:fixed;left:14px;bottom:72px;z-index:2147483646;max-width:240px;background:#fff;color:#0f172a;border:2px solid #3d5a80;border-radius:14px 14px 14px 2px;padding:10px 12px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 6px 20px #0004;cursor:pointer}
+    #b[hidden]{display:none}
+  </style><div id="b" role="status" hidden></div><button title="Falar com o Capi" aria-label="Falar com o Capi"><img alt=""></button>`;
+  const balao = root.getElementById('b');
+  const img = root.querySelector('img');
+  let timer;
+  const falar = (t) => {
+    balao.textContent = t;
+    balao.hidden = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => { balao.hidden = true; }, 12000);
+  };
+  const bola = root.querySelector('button');
+  let arrasto = null, moveu = false;
+  const posicionar = (x, y) => {
+    x = Math.min(Math.max(x, 4), innerWidth - 52);
+    y = Math.min(Math.max(y, 4), innerHeight - 52);
+    Object.assign(bola.style, { left: `${x}px`, top: `${y}px`, bottom: 'auto' });
+    Object.assign(balao.style, { left: `${Math.min(x, innerWidth - 270)}px`, bottom: `${innerHeight - y + 8}px` });
+  };
+  bola.style.touchAction = 'none';
+  bola.onpointerdown = (e) => {
+    const r = bola.getBoundingClientRect();
+    arrasto = { dx: e.clientX - r.left, dy: e.clientY - r.top, x: e.clientX, y: e.clientY };
+    moveu = false;
+    bola.setPointerCapture(e.pointerId);
+  };
+  bola.onpointermove = (e) => {
+    if (!arrasto || Math.hypot(e.clientX - arrasto.x, e.clientY - arrasto.y) < 5) return;
+    moveu = true;
+    posicionar(e.clientX - arrasto.dx, e.clientY - arrasto.dy);
+  };
+  bola.onpointerup = () => {
+    arrasto = null;
+    const r = bola.getBoundingClientRect();
+    if (moveu) chrome.storage.local.set({ capi_pos: { x: r.left, y: r.top } });
+  };
+  const falarDoSite = (falas) => {
+    const sites = falas?.sites || {};
+    const h = location.hostname.replace(/^www\./, '');
+    const dom = Object.keys(sites).find((d) => h === d || h.endsWith(`.${d}`));
+    if (dom) falar(sites[dom]);
+  };
+  const abrir = () => { balao.hidden = true; if (!moveu) globalThis.capiToggle?.(); moveu = false; };
+  balao.onclick = abrir;
+  bola.onclick = abrir;
+
+  const naoLidas = (inbox = []) => {
+    const n = inbox.filter((m) => !m.read);
+    if (n.length) falar(FALAS.msg(n.length, n[0].sourceLabel || 'Teams'));
+  };
+  chrome.storage.local.get(['capi_inbox', 'capi_icon', 'capi_new_version', 'capi_pos', 'capi_falas'], (d) => {
+    img.src = d.capi_icon || '';
+    document.documentElement.appendChild(host);
+    if (d.capi_new_version) falar(FALAS.update(d.capi_new_version));
+    else naoLidas(d.capi_inbox);
+    if (d.capi_pos) posicionar(d.capi_pos.x, d.capi_pos.y);
+    falarDoSite(d.capi_falas);
+  });
+  chrome.storage.onChanged.addListener((c) => {
+    if (c.capi_icon) img.src = c.capi_icon.newValue;
+    if (document.visibilityState !== 'visible') return;
+    if (c.capi_inbox && (c.capi_inbox.newValue?.length || 0) && c.capi_inbox.newValue[0].id !== c.capi_inbox.oldValue?.[0]?.id) naoLidas(c.capi_inbox.newValue);
+    if (c.capi_new_version?.newValue) falar(FALAS.update(c.capi_new_version.newValue));
+  });
+})();

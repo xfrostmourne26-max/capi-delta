@@ -1,4 +1,4 @@
-importScripts('core.js');
+importScripts('core.js', 'teams-tab.js', 'seasons.js');
 
 const DOUBLE_CLICK_MS = 400;
 const IMPORTANT_SOURCES_KEY = 'capi_important_sources';
@@ -10,7 +10,7 @@ const sidePanelPorts = new Map(); // windowId -> Set<Port>
 
 const REMOTE_MANIFEST_URL =
   `https://raw.githubusercontent.com/${CAPI_CONFIG.GITHUB_REPO}/${CAPI_CONFIG.GITHUB_BRANCH}/manifest.json`;
-const GITHUB_RELEASES_URL = `https://github.com/${CAPI_CONFIG.GITHUB_REPO}/releases/latest`;
+const GITHUB_RELEASES_URL = `https://github.com/${CAPI_CONFIG.GITHUB_REPO}/archive/refs/heads/${CAPI_CONFIG.GITHUB_BRANCH}.zip`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -263,6 +263,23 @@ function closeNativeSidePanel(windowId) {
   return true;
 }
 
+async function irParaSade(includeCopycom, origem) {
+  const { capi_sade_tab: id } = await chrome.storage.session.get('capi_sade_tab');
+  const tab = (id && (await chrome.tabs.get(id).catch(() => null))) ||
+    (await chrome.tabs.query({})).find((t) => /\bsade\b/i.test(`${t.title} ${t.url}`));
+  if (!tab || tab.id === origem) return { ok: false };
+  await chrome.tabs.update(tab.id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true });
+  await ensureContentScriptReady(tab.id);
+  return { ok: await dispatchToTopFrame(tab.id, { type: 'DO_PASTE', includeCopycom }) };
+}
+
+// Frases do balão publicadas no CopHub: muda na Vercel, sem lançar atualização.
+async function capiBuscarFalas() {
+  const res = await fetch(`${CAPI_HUB_URL}/capi-falas.json`, { cache: 'no-store' });
+  if (res.ok) await chrome.storage.local.set({ capi_falas: await res.json() });
+}
+
 async function toggleSidePanelForWindow(windowId) {
   if (typeof windowId !== 'number') return { ok: false, useDrawer: true };
   if (closeNativeSidePanel(windowId)) {
@@ -305,6 +322,37 @@ async function getActiveTab() {
   return tab || null;
 }
 
+/* Acha (ou abre) a aba de uma página do hub e conversa com o content script dela. */
+async function queryHubPage(siteKey, messageType, payload, { keepBackground }) {
+  const target = CAPI_CONFIG.SITES[siteKey]?.url;
+  if (!target) return { ok: false, error: `"${siteKey}" não está configurado em core.js (CAPI_CONFIG.SITES).` };
+  const targetUrl = new URL(target);
+  const tabs = await chrome.tabs.query({});
+  let tab = tabs.find((t) => {
+    try {
+      const u = new URL(t.url);
+      return u.hostname === targetUrl.hostname && u.pathname.startsWith(targetUrl.pathname.replace(/\/$/, ''));
+    } catch (_) {
+      return false;
+    }
+  });
+  if (!tab) tab = await chrome.tabs.create({ url: target, active: !keepBackground });
+  else if (!keepBackground) await chrome.tabs.update(tab.id, { active: true });
+
+  // a página pode ainda estar carregando: tenta algumas vezes até o content script responder
+  let lastErr = 'sem resposta';
+  for (let i = 0; i < 8; i++) {
+    try {
+      const res = await chrome.tabs.sendMessage(tab.id, { type: messageType, ...payload });
+      if (res) return res;
+    } catch (err) {
+      lastErr = err.message;
+    }
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  return { ok: false, error: `Não consegui falar com a aba de ${CAPI_CONFIG.SITES[siteKey].label} (${lastErr}). Abra a página uma vez e tente de novo.` };
+}
+
 const ACTIONS = {
   async open_site({ site, url }) {
     const siteEntry = site ? CAPI_CONFIG.SITES[site] : null;
@@ -316,22 +364,22 @@ const ACTIONS = {
       };
     }
     if (!target || !isAllowedUrl(target)) return { ok: false, error: 'Site não permitido' };
-    const tabs = await chrome.tabs.query({});
     const targetUrl = new URL(target);
+    if (CAPI_TEAMS_HOSTS.includes(targetUrl.hostname)) return capiTeamsTab({ url: target, navigate: true });
+    const tabs = await chrome.tabs.query({});
+    // Casa por domínio apenas (não por caminho): o Teams, por exemplo, reescreve a URL da
+    // aba sozinho depois de carregar (client-side routing), então exigir pathname idêntico
+    // nunca batia e sempre abria uma aba nova. Uma aba do mesmo site já aberta conta como "a" aba.
     const existing = tabs.find((t) => {
       try {
-        const u = new URL(t.url);
-        if (u.hostname !== targetUrl.hostname) return false;
-        if (targetUrl.hostname.includes('teams.')) {
-          return u.pathname === targetUrl.pathname;
-        }
-        return true;
+        return new URL(t.url).hostname === targetUrl.hostname;
       } catch (_) {
         return false;
       }
     });
     if (existing) {
-      await chrome.tabs.update(existing.id, { active: true });
+      // Navega a aba existente até o link certo (não só foca uma aba antiga/errada do mesmo site).
+      await chrome.tabs.update(existing.id, { active: true, url: target });
       await chrome.windows.update(existing.windowId, { focused: true });
       return { ok: true, reused: true };
     }
@@ -356,13 +404,31 @@ const ACTIONS = {
   },
 
   async open_bind_panel() {
+    await triggerAutoBindOnAllTabs(); // vincula antes de mostrar
     const tab = await getActiveTab();
     if (!tab?.id) return { ok: false, error: 'Sem aba ativa' };
     return { ok: await dispatchToTopFrame(tab.id, { type: 'OPEN_BIND_PANEL' }) };
   },
 
+  async search_SANA({ query }) {
+    return queryHubPage('sana', 'SANA_SEARCH', { query }, { keepBackground: true });
+  },
+
+  async search_copycom({ query }) {
+    return queryHubPage('copycom', 'COPYCOM_SEARCH', { query }, { keepBackground: true });
+  },
+
+  async open_copycom({ categoria }) {
+    return queryHubPage('copycom', 'COPYCOM_OPEN', { categoria }, { keepBackground: false });
+  },
+
   async check_update() {
-    return smartUpdate();
+    const result = await smartUpdate();
+    // Instalação via GitHub/modo dev não se atualiza sozinha: leva o usuário até a release.
+    if (!result.updating && result.updateAvailable && result.releaseUrl) {
+      chrome.tabs.create({ url: result.releaseUrl });
+    }
+    return result;
   }
 };
 
@@ -392,6 +458,7 @@ async function checkForUpdateInBackground() {
   if (lastNotified === result.latestVersion) return; // já avisamos dessa versão
 
   await chrome.storage.local.set({ [LAST_UPDATE_NOTIFIED_KEY]: result.latestVersion });
+  await chrome.storage.local.set({ capi_new_version: result.latestVersion });
   await chrome.notifications.create(`capi-update:${result.latestVersion}`, {
     type: 'basic',
     iconUrl: 'icons/icon-128.png',
@@ -442,19 +509,31 @@ async function handleTeamsNews(item) {
 async function ensureTeamsNewsTab() {
   const cfg = CAPI_CONFIG.TEAMS_NEWS;
   if (!cfg?.AUTO_OPEN || !cfg.URL) return;
-  const targetTokens = extractTeamsTokens(cfg.URL);
-  const tabs = await chrome.tabs.query({});
-  const alreadyOpen = tabs.some((t) => {
-    if (!t.url) return false;
-    const tabTokens = extractTeamsTokens(t.url);
-    for (const tok of targetTokens) {
-      if (tabTokens.has(tok)) return true;
-    }
-    return false;
-  });
-  if (alreadyOpen) return;
-  await chrome.tabs.create({ url: cfg.URL, active: false, pinned: true });
+  await capiTeamsTab({ url: cfg.URL, activate: false });
 }
+
+// Após reinstalar, as abas do Teams já abertas precisam receber o monitor de novo.
+async function religarTeams() {
+  for (const tab of await chrome.tabs.query({})) {
+    if (!capiIsTeams(capiTabUrl(tab))) continue;
+    await ensureContentScriptReady(tab.id);
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['teams-news.js'] }).catch(() => {});
+  }
+}
+
+// Aviso de versão nova para o balão + ícone da data.
+async function aoIniciar() {
+  const { capi_new_version: v } = await chrome.storage.local.get('capi_new_version');
+  if (v && compareVersions(v, chrome.runtime.getManifest().version) <= 0) await chrome.storage.local.remove('capi_new_version');
+  await capiAtualizarIcone().catch((e) => console.warn('[Capi] ícone:', e));
+  await capiBuscarFalas().catch(() => {});
+  chrome.alarms.create('capi-icone', { periodInMinutes: 60 });
+}
+
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === 'capi-icone') capiAtualizarIcone().catch(() => {});
+  if (a.name === 'capi-icone') capiBuscarFalas().catch(() => {});
+});
 
 chrome.notifications.onClicked.addListener((id) => {
   if (id.startsWith('teams:')) {
@@ -489,9 +568,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
 /* ------------------------------------------------------------------ */
 
 chrome.runtime.onInstalled.addListener(async (details) => {
-  const data = await chrome.storage.local.get(['copomplus_output_selector_v2', 'c2s_separator']);
+  const data = await chrome.storage.local.get(['copycom_output_selector_v1', 'c2s_separator']);
   const updates = {};
-  if (!data.copomplus_output_selector_v2) updates.copomplus_output_selector_v2 = '#resultado';
+  if (!data.copycom_output_selector_v1) updates.copycom_output_selector_v1 = '#saida';
   if (!data.c2s_separator) updates.c2s_separator = ' | ';
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
 
@@ -500,6 +579,8 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   ensureTeamsNewsTab();
 
   chrome.alarms.create('capi-update-check', { periodInMinutes: 360 }); // a cada 6h
+  await aoIniciar();
+  await religarTeams();
   await triggerAutoBindOnAllTabs();
 
   if (details.reason === 'update') {
@@ -513,6 +594,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  await aoIniciar();
   await ensureDefaultImportantSource();
   await syncImportantBadge();
   ensureTeamsNewsTab();
@@ -537,36 +619,7 @@ chrome.commands.onCommand.addListener((cmd) => {
   });
 });
 
-chrome.action.onClicked.addListener((tab) => {
-  if (!tab?.id) return;
-  const tabId = tab.id;
-  ensureContentScriptReady(tabId);
-
-  const now = Date.now();
-  const prev = lastClickByTab.get(tabId) || 0;
-  lastClickByTab.set(tabId, now);
-
-  if (now - prev <= DOUBLE_CLICK_MS) {
-    const t = pendingClickTimers.get(tabId);
-    if (t) {
-      clearTimeout(t);
-      pendingClickTimers.delete(tabId);
-    }
-    lastClickByTab.set(tabId, 0);
-    dispatchToTopFrame(tabId, { type: 'OPEN_BIND_PANEL' });
-    return;
-  }
-
-  const prevTimer = pendingClickTimers.get(tabId);
-  if (prevTimer) clearTimeout(prevTimer);
-  pendingClickTimers.set(
-    tabId,
-    setTimeout(() => {
-      pendingClickTimers.delete(tabId);
-      dispatchToTopFrame(tabId, { type: 'OPEN_QUICK_ACTION' });
-    }, DOUBLE_CLICK_MS)
-  );
-});
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
 /* ------------------------------------------------------------------ */
 /* Mensagens internas (content script / side panel)                    */
@@ -574,14 +627,14 @@ chrome.action.onClicked.addListener((tab) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   switch (msg?.type) {
-    case 'SAVE_COPOMPLUS_TEXT': {
+    case 'SAVE_COPYCOM_TEXT': {
       const payload = { text: String(msg.text || '').trim(), updatedAt: Date.now() };
-      chrome.storage.local.set({ copomplusPayload: payload }, () => sendResponse({ ok: true, payload }));
+      chrome.storage.local.set({ copycomPayload: payload }, () => sendResponse({ ok: true, payload }));
       return true;
     }
-    case 'GET_COPOMPLUS_TEXT':
-      chrome.storage.local.get('copomplusPayload', (res) =>
-        sendResponse({ ok: true, payload: res.copomplusPayload || null })
+    case 'GET_COPYCOM_TEXT':
+      chrome.storage.local.get('copycomPayload', (res) =>
+        sendResponse({ ok: true, payload: res.copycomPayload || null })
       );
       return true;
     case 'TOGGLE_SIDEPANEL': {
@@ -599,6 +652,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'CAPI_UPDATE_NOW':
       smartUpdate().then(sendResponse);
       return true;
+    case 'OPEN_TEAMS': // só foca a aba, sem recarregar o Teams
+      capiTeamsTab({ url: CAPI_CONFIG.TEAMS_NEWS.URL }).then(sendResponse, () => sendResponse({ ok: false }));
+      return true;
+    case 'SADE_HERE':
+      if (sender.tab) chrome.storage.session.set({ capi_sade_tab: sender.tab.id });
+      return false;
+    case 'FOCUS_SADE':
+      irParaSade(msg.includeCopycom, sender.tab?.id).then(sendResponse, () => sendResponse({ ok: false }));
+      return true;
     case 'CAPI_TEAMS_NEWS':
       handleTeamsNews(msg.item || {}).then(sendResponse);
       return true;
@@ -611,6 +673,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         .then(() => syncImportantBadge())
         .then(() => sendResponse({ ok: true }));
       return true;
+    case 'CAPI_ASK_AI':
+      CapiGemini.askGemini(msg.messages || [])
+        .then((data) => sendResponse({ data }))
+        .catch((err) => sendResponse({ error: err?.message || String(err) }));
+      return true;
     case 'CAPI_RUN_ACTION':
       runAction(msg.name, msg.args).then(sendResponse);
       return true;
@@ -618,7 +685,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Mensagens externas (somente https://copomplus.vercel.app)           */
+/* Mensagens externas (somente o hub COPOM+, ver manifest.json)           */
 /* ------------------------------------------------------------------ */
 
 chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
@@ -636,9 +703,9 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
     case 'UPDATE_NOW':
       smartUpdate().then(sendResponse);
       return true;
-    case 'SYNC_COPOMPLUS_NOW': {
+    case 'SYNC_COPYCOM_NOW': {
       const payload = { text: String(msg.text || '').trim(), updatedAt: Date.now() };
-      chrome.storage.local.set({ copomplusPayload: payload }, () => sendResponse({ ok: true, payload }));
+      chrome.storage.local.set({ copycomPayload: payload }, () => sendResponse({ ok: true, payload }));
       return true;
     }
     case 'OPEN_PANEL_FROM_WEB':
