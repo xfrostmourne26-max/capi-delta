@@ -61,6 +61,29 @@
     }
   });
 
+  // Conta logada: lida do próprio cache de login do Teams Web (localStorage), sem pedir nada à Microsoft.
+  function capiLerContaTeams() {
+    for (let i = 0; i < localStorage.length; i++) {
+      let v;
+      try { v = JSON.parse(localStorage.getItem(localStorage.key(i))); } catch (_) { continue; }
+      if (v && typeof v.username === 'string' && v.username.includes('@') && v.name && v.authority_type) {
+        return { email: v.username.toLowerCase(), name: v.name };
+      }
+    }
+    return null;
+  }
+  let capiUltimaIdentidade = '';
+  function capiReportarIdentidade() {
+    const id = capiLerContaTeams();
+    if (!id) return;
+    const chave = `${id.email}|${id.name}`;
+    if (chave === capiUltimaIdentidade) return;
+    capiUltimaIdentidade = chave;
+    chrome.runtime.sendMessage({ type: 'CAPI_TEAMS_WHOAMI', email: id.email, name: id.name }).catch(() => {});
+  }
+  setTimeout(capiReportarIdentidade, 3000);
+  setInterval(capiReportarIdentidade, 30000);
+
   function getActiveHeaderTitle() {
     const headerEl = document.querySelector(
       '[data-tid="chat-header-title"], [data-tid="channel-header-title"], [data-tid="entity-header-title"], main h1, main h2'

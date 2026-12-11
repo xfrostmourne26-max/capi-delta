@@ -517,6 +517,43 @@ async function ensureTeamsNewsTab() {
   await capiTeamsTab({ url: cfg.URL, activate: false });
 }
 
+// Identificação da conta do Teams, SEM TI: lê o cache de login que o próprio Teams Web
+// já grava no localStorage da sua aba (MSAL — a mesma técnica que o Teams usa para si).
+// Não é um token validado pela Microsoft; é só "alguém abriu o Teams com essa conta".
+function capiScriptLerConta() {
+  for (let i = 0; i < localStorage.length; i++) {
+    let v;
+    try { v = JSON.parse(localStorage.getItem(localStorage.key(i))); } catch (_) { continue; }
+    if (v && typeof v.username === 'string' && v.username.includes('@') && v.name && v.authority_type) {
+      return { email: v.username.toLowerCase(), name: v.name };
+    }
+  }
+  return null;
+}
+
+async function capiEscanearIdentidade() {
+  const abas = (await chrome.tabs.query({})).filter((t) => capiIsTeams(capiTabUrl(t)));
+  for (const tab of abas) {
+    try {
+      const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: capiScriptLerConta });
+      if (result) return result;
+    } catch (_) {}
+  }
+  return null;
+}
+
+async function capiGravarIdentidade(id) {
+  await chrome.storage.local.set({ capi_identity: { ...id, at: Date.now() } });
+}
+
+async function capiIdentidadeAtual() {
+  const { capi_identity: cache } = await chrome.storage.local.get('capi_identity');
+  if (cache?.email) return cache;
+  const achado = await capiEscanearIdentidade();
+  if (achado) { await capiGravarIdentidade(achado); return { ...achado, at: Date.now() }; }
+  return null;
+}
+
 // Após reinstalar, as abas do Teams já abertas precisam receber o monitor de novo.
 async function religarTeams() {
   for (const tab of await chrome.tabs.query({})) {
@@ -533,11 +570,14 @@ async function aoIniciar() {
   await capiAtualizarIcone().catch((e) => console.warn('[Capi] ícone:', e));
   await capiBuscarFalas().catch(() => {});
   chrome.alarms.create('capi-icone', { periodInMinutes: 60 });
+  chrome.alarms.create('capi-identidade', { periodInMinutes: 5 });
+  capiEscanearIdentidade().then((r) => r && capiGravarIdentidade(r));
 }
 
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'capi-icone') capiAtualizarIcone().catch(() => {});
   if (a.name === 'capi-icone') capiBuscarFalas().catch(() => {});
+  if (a.name === 'capi-identidade') capiEscanearIdentidade().then((r) => r && capiGravarIdentidade(r)).catch(() => {});
 });
 
 chrome.notifications.onClicked.addListener((id) => {
@@ -673,6 +713,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'TOGGLE_BOLINHA':
       alternarBolinha();
       return false;
+    case 'CAPI_TEAMS_WHOAMI': // o teams-news.js avisou: achou uma conta logada no Teams
+      capiGravarIdentidade({ email: msg.email, name: msg.name });
+      return false;
+    case 'WHOAMI': // o CopHub pergunta quem está logado no Teams agora
+      capiIdentidadeAtual().then((id) => sendResponse(id ? { ok: true, email: id.email, name: id.name } : { ok: false }));
+      return true;
     case 'SADE_HERE':
       if (sender.tab) chrome.storage.session.set({ capi_sade_tab: sender.tab.id });
       return false;

@@ -11,10 +11,16 @@
   if (CAPI_CONFIG.HUB_HOSTS.includes(location.hostname)) {
     document.documentElement.dataset.capiVersion = chrome.runtime.getManifest().version;
     window.addEventListener('message', (e) => {
-      if (e.source !== window || e.data?.source !== 'cophub' || e.data.type !== 'open-teams') return;
-      chrome.runtime.sendMessage({ type: 'OPEN_TEAMS' }, (res) => {
-        window.postMessage({ source: 'capi-teams', ok: Boolean(res?.ok) }, location.origin);
-      });
+      if (e.source !== window || e.data?.source !== 'cophub') return;
+      if (e.data.type === 'open-teams') {
+        chrome.runtime.sendMessage({ type: 'OPEN_TEAMS' }, (res) => {
+          window.postMessage({ source: 'capi-teams', ok: Boolean(res?.ok) }, location.origin);
+        });
+      } else if (e.data.type === 'whoami') {
+        chrome.runtime.sendMessage({ type: 'WHOAMI' }, (res) => {
+          window.postMessage({ source: 'capi-whoami', ok: Boolean(res?.ok), email: res?.email, name: res?.name }, location.origin);
+        });
+      }
     });
   }
   const host = document.createElement('div');
