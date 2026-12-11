@@ -5,51 +5,33 @@
 // Substitui os antigos config.js + shortcuts.js + gemini-client.js.
 // =====================================================================
 
-// "&webjoin=true" não é documentado oficialmente, mas é o parâmetro conhecido que faz esse
-// tipo de link do Teams pular a tela "Abrir no app Teams?" e ir direto para o navegador —
-// é o que resolve a aba ficar "sequestrada" para o app desktop.
 const DEFAULT_IMPORTANT_TEAMS_URL =
-  'https://teams.cloud.microsoft/l/channel/19%3AtTaEriDoSUeTQUYNME9YZZAX-ahkKaDxvCH2g7CMh9o1%40thread.tacv2/Geral?groupId=45f30406-0fe4-4c4f-b9cc-a8bdf1aa720b&tenantId=7808e005-1489-4374-954b-d3b08f193920&webjoin=true';
+  'https://teams.cloud.microsoft/l/channel/19%3AtTaEriDoSUeTQUYNME9YZZAX-ahkKaDxvCH2g7CMh9o1%40thread.tacv2/Geral?groupId=45f30406-0fe4-4c4f-b9cc-a8bdf1aa720b&tenantId=7808e005-1489-4374-954b-d3b08f193920';
 
 /* ------------------------------------------------------------------ */
 /* Configuração central                                                */
 /* ------------------------------------------------------------------ */
 
-// Endereço do hub CopHub (Vercel). É a ÚNICA URL a trocar se o domínio mudar.
-// O backend do Gemini (api/capi-api.js) mora só no hub — a extensão apenas chama esta URL.
-const CAPI_HUB_URL = 'https://cophub.vercel.app';
-
 const CAPI_CONFIG = {
   NAME: 'Capi',
-  HUB_URL: CAPI_HUB_URL,
-  HUB_HOSTS: [new URL(CAPI_HUB_URL).hostname, 'localhost', '127.0.0.1'],
-  API_URL: `${CAPI_HUB_URL}/api/capi-api`,
+  API_URL: 'https://copomplus.vercel.app/api/capi-chat',
   DEFAULT_GEMINI_MODEL: 'gemini-3.5-flash-lite',
 
-  // Allowlist de sites que o Capi pode abrir (ação "open_site").
-  // Edite aqui quando tiver a URL definitiva do SADE e dos links "depois".
   SITES: {
-    hub: { label: 'CopHub (início)', url: `${CAPI_HUB_URL}/` },
-    copycom: { label: 'Copycom', url: `${CAPI_HUB_URL}/copycom/` },
+    copomplus: { label: 'CopomPlus', url: 'https://copomplus.vercel.app/' },
     sade: { label: 'SADE', url: 'https://COLOQUE-AQUI-A-URL-DO-SADE/' },
-    sana: { label: 'SANA (Naturezas, Alinhamentos e QA)', url: `${CAPI_HUB_URL}/sana/` },
+    copom_wiki: { label: 'Wiki COPOM', url: 'https://copom-wiki.vercel.app/' },
     teams: { label: 'Microsoft Teams (Importante)', url: DEFAULT_IMPORTANT_TEAMS_URL },
     adp: {
       label: 'ADP',
-      // Atenção: este link é um SAMLRequest (login.microsoftonline.com) e pode conter
-      // um token com validade curta. Se parar de funcionar, troque pela URL fixa do
-      // portal do ADP (a que aparece na barra de endereço DEPOIS do login), não por
-      // um novo link de login gerado na hora.
       url:
         'https://login.microsoftonline.com/7808e005-1489-4374-954b-d3b08f193920/saml2?SAMLRequest=jZHNasMwEIRfxegeyz9KIwvboMQJBFIoSdtDb0LZYoMluVo55PHrOORUKIE9LTvDfLMlKtMPQo6htUf4GQFDdDW9xYqM3gqnsENhlQEUQYuTfD2ILE6EgaDOKigS7ZuK7DhrOOdS5mvGNumaM5avlpJteZYmTbEl0Sd47JytyCSeNIgj7C0GZcO0SrKXRVIsstV7WohkmmWc5%2bzrdvemELsLVORb9Qgkkojgw%2bS0cRZHA%2f4E%2ftJp%2bDgeKtKGMKCgFNHF0OpYnYdYO0NviDhQuA6TlpI7n5jB%2f6ccvAtOu55EO%2bc1zCU9otTlTOGfaUs9UpP6uYwlvZvXJf37n%2foX'
     },
     pausas: { label: 'Pausas / Alívio', url: 'https://analyst-relief-app.lovable.app' },
-    // "Pedir Férias" e "Pedir Suporte": preencha a URL assim que o time definir.
     pedir_ferias: { label: 'Pedir Férias', url: '' },
     pedir_suporte: { label: 'Pedir Suporte', url: '' }
   },
 
-  // Monitoramento do Teams: apenas o canal padrão abaixo e itens marcados como "Importante" geram alertas.
   TEAMS_NEWS: {
     URL: DEFAULT_IMPORTANT_TEAMS_URL,
     DEFAULT_SOURCE: {
@@ -69,8 +51,6 @@ const CAPI_CONFIG = {
     BODY_SELECTOR: '[data-tid="message-body"], [id^="message-body-"]'
   },
 
-  // Respostas rápidas por palavra-chave (gratuitas, sem IA). Checadas ANTES do Gemini.
-  // Edite/adicione itens livremente — "keywords" usa correspondência simples (contém).
   FAQ: [
     {
       id: 'ferias',
@@ -97,18 +77,6 @@ const CAPI_CONFIG = {
       keywords: ['atualizar', 'atualização', 'nova versao', 'nova versão', 'update'],
       answer: 'Deixa comigo — já vou verificar se existe uma versão mais nova 🦫',
       action: { name: 'check_update' }
-    },
-    {
-      id: 'bolinha',
-      keywords: ['ocultar bolinha', 'esconder bolinha', 'mostrar bolinha', 'sumir com a bolinha', 'tirar a bolinha'],
-      answer: 'Feito, alternei a bolinha.',
-      action: { name: 'toggle_bolinha' }
-    },
-    {
-      id: 'vincular_campos',
-      keywords: ['vincular campo', 'vincular os campos', 'vincule os campos', 'vincula os campos'],
-      answer: 'Vinculando os campos do SADE.',
-      action: { name: 'open_bind_panel' }
     },
     {
       id: 'colar_sade',
@@ -148,8 +116,8 @@ const CAPI_SHORTCUT_STORAGE_KEY = 'capi_shortcuts_v1';
 const CAPI_SHORTCUT_DEFINITIONS = [
   {
     id: 'toggleQuickBar',
-    label: 'Painel Colar (SADE / Copycom)',
-    description: 'Abre ou fecha o modal rápido de colagem (Colar só SADE / Colar SADE + Copycom).',
+    label: 'Painel Colar (SADE / CP)',
+    description: 'Abre ou fecha o modal rápido de colagem (Colar só SADE / Colar SADE + CopomPlus).',
     defaultBinding: { alt: true, shift: true, ctrl: false, meta: false, code: 'Quote', key: "'" }
   },
   {
@@ -166,8 +134,8 @@ const CAPI_SHORTCUT_DEFINITIONS = [
   },
   {
     id: 'pasteSadeCp',
-    label: 'Colar SADE + Copycom',
-    description: 'Cola os dados do SADE junto com o texto do Copycom na Descrição.',
+    label: 'Colar SADE + CopomPlus',
+    description: 'Cola os dados do SADE junto com o texto do CopomPlus na Descrição.',
     defaultBinding: { alt: true, shift: true, ctrl: false, meta: false, code: 'Digit2', key: '2' }
   },
   {
@@ -339,30 +307,23 @@ const CapiShortcuts = {
 const CAPI_GEMINI_SETTINGS_KEY = 'capi_gemini_settings_v1';
 const CAPI_CHAT_HISTORY_KEY = 'capi_chat_history_v1';
 const CAPI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
-const CAPI_DEFAULT_SERVER_URL = `${CAPI_HUB_URL}/api/capi-api`;
+const CAPI_DEFAULT_SERVER_URL = 'https://copomplus.vercel.app/api/capi-chat';
 
 const CAPI_ALLOWED_ACTIONS = new Set([
   'open_site',
   'notify',
   'paste_to_sade',
   'open_bind_panel',
-  'toggle_bolinha',
-  'check_update',
-  'search_SANA',
-  'search_copycom',
-  'open_copycom'
+  'check_update'
 ]);
 
 const CAPI_SYSTEM_PROMPT = `Você é o Capi, uma capivara assistente simpática e objetiva que ajuda operadores do COPOM.
 Responda SEMPRE em JSON: {"reply": string curta em pt-BR, "actions": [{"name": string, "args": object}]}.
 Ações disponíveis:
-- open_site {site}: site é uma chave de "sites" (ex.: "sade", "copycom", "teams", "sana", "adp", "pausas", "pedir_ferias", "pedir_suporte").
-- paste_to_sade {}: abre o painel rápido para colar o texto do Copycom no SADE.
+- open_site {site}: site é uma chave de "sites" (ex.: "sade", "copomplus", "teams", "copom_wiki", "adp", "pausas", "pedir_ferias", "pedir_suporte").
+- paste_to_sade {}: abre o painel rápido para colar o texto do CopomPlus no SADE.
 - open_bind_panel {}: abre o painel de vincular campos e atalhos.
 - check_update {}: verifica/instala atualização da extensão.
-- search_SANA {query}: procura por naturezas, alinhamentos ou fichas no SANA (abre a aba sozinho se precisar).
-- search_copycom {query}: procura no Copycom categorias E opções dentro das categorias (ex.: "colisão").
-- open_copycom {categoria}: abre o Copycom já na categoria pedida.
 - notify {title, message}.
 Se não precisar de ação, retorne "actions": []. Nunca invente sites ou links. Para conversar com uma pessoa específica no Teams, apenas sugira abrir o Teams (open_site "teams") — o próprio usuário continua a conversa por lá. Nunca peça nem repita senhas ou dados pessoais de ocorrências.`;
 
@@ -444,7 +405,7 @@ function capiIsTemporaryDemandError(status, message) {
   );
 }
 
-async function capiCallDirectGemini(settings, messages, sites, hasCopycomText) {
+async function capiCallDirectGemini(settings, messages, sites, hasCopomplusText) {
   const contents = messages.slice(-12).map((m) => ({
     role: m.role === 'model' ? 'model' : 'user',
     parts: [{ text: String(m.text || '').slice(0, 1500) }]
@@ -459,7 +420,7 @@ async function capiCallDirectGemini(settings, messages, sites, hasCopycomText) {
     systemInstruction: {
       parts: [
         {
-          text: `${CAPI_SYSTEM_PROMPT}\nsites: ${JSON.stringify(sites)}\nhasCopycomText: ${Boolean(hasCopycomText)}`
+          text: `${CAPI_SYSTEM_PROMPT}\nsites: ${JSON.stringify(sites)}\nhasCopomplusText: ${Boolean(hasCopomplusText)}`
         }
       ]
     },
@@ -479,11 +440,7 @@ async function capiCallDirectGemini(settings, messages, sites, hasCopycomText) {
 
     if (res.ok) {
       const data = await res.json();
-      // Modelos "thinking" (série 3.x) podem devolver mais de uma parte (um "pensamento"
-      // interno marcado thought:true, além do texto de verdade) — pega a primeira parte
-      // que realmente tem texto visível, não sempre parts[0].
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const raw = parts.find((p) => p?.text && !p.thought)?.text || parts.find((p) => p?.text)?.text || '{}';
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
       let parsed;
       try {
         parsed = JSON.parse(raw);
@@ -505,61 +462,37 @@ async function capiCallDirectGemini(settings, messages, sites, hasCopycomText) {
   }
 }
 
-async function capiCallServerGemini(settings, messages, sites, hasCopycomText) {
+async function capiCallServerGemini(settings, messages, sites, hasCopomplusText) {
   const serverUrl = settings.serverUrl || CAPI_DEFAULT_SERVER_URL;
-  let res;
-  try {
-    res = await fetch(serverUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messages: messages.slice(-12),
-        sites,
-        hasCopycomText: Boolean(hasCopycomText)
-      })
-    });
-  } catch (_) {
-    // fetch falhou antes de qualquer resposta HTTP = normalmente DNS/rede/CORS,
-    // o sintoma típico de uma URL que não existe/não foi hospedada ainda.
-    throw new Error(
-      'Nenhum servidor de IA compartilhado está no ar nesse endereço ainda. Cole sua própria chave gratuita (aistudio.google.com) acima, ou confirme que o hub CopHub está publicado no Vercel com a GEMINI_API_KEY (veja o README).'
-    );
-  }
-  if (res.status === 404) {
-    throw new Error(
-      `O endereço configurado (${serverUrl}) respondeu 404 — a função ainda não foi hospedada lá. Cole sua própria chave gratuita acima, ou confira se o hub foi publicado no Vercel com api/capi-api.js (veja o README).`
-    );
-  }
+  const res = await fetch(serverUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messages: messages.slice(-12),
+      sites,
+      hasCopomplusText: Boolean(hasCopomplusText)
+    })
+  });
   if (!res.ok) {
-    throw new Error(`Servidor (HTTP ${res.status}). Cole sua própria chave gratuita na aba IA, ou confira o deploy do servidor.`);
+    throw new Error(`Servidor (${res.status}). Configure sua chave API na aba IA.`);
   }
   const data = await res.json();
   return capiNormalizeOutput(data);
 }
 
-async function capiAskGeminiLocal(messages) {
+async function capiAskGemini(messages) {
   const settings = await capiLoadGeminiSettings();
   const cfg = capiGetConfig();
-  const { copycomPayload } = await chrome.storage.local.get('copycomPayload');
+  const { copomplusPayload } = await chrome.storage.local.get('copomplusPayload');
   const sites = Object.fromEntries(
     Object.entries(cfg.SITES || {}).map(([k, v]) => [k, v?.label || k])
   );
-  const hasCopycomText = Boolean(copycomPayload?.text);
+  const hasCopomplusText = Boolean(copomplusPayload?.text);
 
   if (settings.apiKey) {
-    return capiCallDirectGemini(settings, messages, sites, hasCopycomText);
+    return capiCallDirectGemini(settings, messages, sites, hasCopomplusText);
   }
-  return capiCallServerGemini(settings, messages, sites, hasCopycomText);
-}
-
-// Content scripts rodam na página (CORS/CSP do site). Por isso TODA chamada de IA passa pelo background (service worker).
-const CAPI_IS_WORKER = typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope;
-
-async function capiAskGemini(messages) {
-  if (CAPI_IS_WORKER) return capiAskGeminiLocal(messages);
-  const res = await chrome.runtime.sendMessage({ type: 'CAPI_ASK_AI', messages });
-  if (!res || res.error) throw new Error(res?.error || 'O Capi não respondeu (background indisponível).');
-  return res.data;
+  return capiCallServerGemini(settings, messages, sites, hasCopomplusText);
 }
 
 const CapiGemini = {
@@ -577,31 +510,9 @@ const CapiFAQ = {
   match: capiMatchFAQ
 };
 
-/* ------------------------------------------------------------------ */
-/* Mensagens amigáveis para o resultado de ações do chat                */
-/* ------------------------------------------------------------------ */
-
-function capiFormatActionResult(name, r) {
-  if (!r || r.ok === false) {
-    return `⚠️ ${r?.error || 'Não deu certo.'}`;
-  }
-  if (name === 'check_update') {
-    if (r.updating) return `🔄 Atualizando para a v${r.latestVersion || '?'}... a página vai recarregar sozinha.`;
-    if (r.updateAvailable) return `🆕 Tem uma versão nova (v${r.latestVersion})! Abrindo a página de download...`;
-    return `✓ Você já está na versão mais recente (v${r.currentVersion || chrome.runtime.getManifest().version}).`;
-  }
-  return r.note || '✓ Feito!';
-}
-
-const CapiUpdate = { formatActionResult: capiFormatActionResult };
-
-// Disponibiliza tudo em `window` quando existir (content scripts / side panel).
-// No service worker (background.js), `window` não existe — lá o importScripts()
-// já injeta as const/function direto no escopo global, então tudo funciona igual.
 if (typeof window !== 'undefined') {
   window.CAPI_CONFIG = CAPI_CONFIG;
   window.CapiShortcuts = CapiShortcuts;
   window.CapiGemini = CapiGemini;
   window.CapiFAQ = CapiFAQ;
-  window.CapiUpdate = CapiUpdate;
 }

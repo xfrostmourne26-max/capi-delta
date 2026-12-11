@@ -1,14 +1,3 @@
-/* Tema: segue o hub (capi_theme, gravado pelas páginas do CopHub); o botão 🌓 também alterna. */
-(function initTheme() {
-  const apply = (t) => document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
-  chrome.storage.local.get('capi_theme', (r) => apply(r.capi_theme));
-  chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.capi_theme) apply(ch.capi_theme.newValue); });
-  document.getElementById('btn-tema')?.addEventListener('click', () => {
-    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-    chrome.storage.local.set({ capi_theme: next });
-  });
-})();
-
 const log = document.getElementById('log');
 const form = document.getElementById('f');
 const input = document.getElementById('q');
@@ -49,7 +38,7 @@ document.querySelectorAll('nav.tabs button').forEach((btn) => {
 /* Chat da Capivara (sincronizado com Gemini)                          */
 /* ------------------------------------------------------------------ */
 
-const NEEDS_CONFIRM = new Set();
+const NEEDS_CONFIRM = new Set(['open_site', 'paste_to_sade']);
 
 function add(text, cls) {
   const d = document.createElement('div');
@@ -66,7 +55,7 @@ function run(name, args) {
 
 function addAction(a) {
   if (!NEEDS_CONFIRM.has(a.name)) {
-    run(a.name, a.args).then((r) => add(window.CapiUpdate.formatActionResult(a.name, r), 'bot'));
+    run(a.name, a.args).then((r) => add(r?.ok === false ? `⚠️ ${r.error || 'falhou'}` : '✓ feito', 'bot'));
     return;
   }
   const box = document.createElement('div');
@@ -82,7 +71,7 @@ function addAction(a) {
   ok.onclick = async () => {
     box.remove();
     const r = await run(a.name, a.args);
-    add(window.CapiUpdate.formatActionResult(a.name, r), 'bot');
+    add(r?.ok === false ? `⚠️ ${r.error || 'falhou'}` : r?.note || '✓ feito', 'bot');
   };
   no.onclick = () => box.remove();
   box.append(label, ok, no);
@@ -96,7 +85,6 @@ async function send(text) {
   hist.push({ role: 'user', text });
   if (Gemini) await Gemini.saveHistory(hist);
 
-  // 1) Resposta rápida e grátis por palavra-chave (sem IA), antes de gastar Gemini.
   const faqHit = window.CapiFAQ ? window.CapiFAQ.match(text) : null;
   if (faqHit) {
     add(faqHit.answer, 'bot');
@@ -107,7 +95,6 @@ async function send(text) {
     return;
   }
 
-  // 2) Sem palavra-chave reconhecida: pergunta para a IA (Gemini, grátis).
   const thinking = add('🦫 …', 'bot');
   try {
     const data = await Gemini.askGemini(hist);
@@ -127,15 +114,7 @@ form.addEventListener('submit', (e) => {
   input.value = '';
   send(t);
 });
-document.querySelectorAll('#quick button').forEach((b) => {
-  b.addEventListener('click', () => {
-    if (b.dataset.action) {
-      addAction({ name: b.dataset.action, args: b.dataset.site ? { site: b.dataset.site } : {} });
-    } else if (b.dataset.q) {
-      send(b.dataset.q);
-    }
-  });
-});
+document.querySelectorAll('#quick button').forEach((b) => b.addEventListener('click', () => send(b.dataset.q)));
 
 /* ------------------------------------------------------------------ */
 /* Aba Gemini (Configuração e Teste de Conexão)                        */
@@ -147,12 +126,21 @@ async function syncGeminiTab() {
   const keyEl = document.getElementById('gem-key');
   const modelEl = document.getElementById('gem-model');
   const urlEl = document.getElementById('gem-url');
+  const pill = document.getElementById('gemini-pill');
 
   if (keyEl) keyEl.value = s.apiKey || '';
   if (modelEl) modelEl.value = s.model || 'gemini-3.5-flash-lite';
   if (urlEl) urlEl.value = s.serverUrl || CAPI_CONFIG.API_URL;
 
-
+  if (pill) {
+    if (s.apiKey) {
+      pill.textContent = `IA • ${s.model}`;
+      pill.classList.add('ok');
+    } else {
+      pill.textContent = 'Via Servidor';
+      pill.classList.remove('ok');
+    }
+  }
 }
 
 document.getElementById('gem-form')?.addEventListener('submit', async (e) => {
@@ -461,7 +449,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const hist = Gemini ? await Gemini.loadHistory() : [];
   if (!hist.length) {
     add(
-      'Oi! Sou o Capi 🦫 Posso abrir o SADE, o Copycom e o SANA, acompanhar o canal importante do Teams e colar dados no SADE. O que você precisa?',
+      'Oi! Sou o Capi 🦫 Posso abrir o SADE/CopomPlus, acompanhar o canal importante do Teams e colar dados no SADE. O que você precisa?',
       'bot'
     );
   } else {
@@ -469,8 +457,3 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   await showInbox();
 })();
-// Liga/desliga os painéis flutuantes na aba atual.
-document.querySelectorAll('[data-painel]').forEach((b) => b.addEventListener('click', () => {
-  chrome.runtime.sendMessage({ type: 'OPEN_PANEL_FROM_WEB', mode: b.dataset.painel });
-}));
-document.getElementById('btn-bolinha').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'TOGGLE_BOLINHA' }));

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Capi",
-  "version": "3.6.0",
-  "description": "Capi: a capivara assistente que integra o Copycom, o SANA, o SADE, o Microsoft Teams e os demais sistemas do COPOM.",
+  "version": "3.0.0",
+  "description": "Capi: a capivara assistente que integra o CopomPlus, o SADE, o Microsoft Teams e os demais sistemas do COPOM.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -15,11 +15,11 @@
     "scripting",
     "alarms",
     "notifications",
-    "sidePanel",
-    "contextMenus"
+    "sidePanel"
   ],
   "host_permissions": [
-    "https://cophub.vercel.app/*",
+    "https://copomplus.vercel.app/*",
+    "https://copom-wiki.vercel.app/*",
     "https://analyst-relief-app.lovable.app/*",
     "https://login.microsoftonline.com/*",
     "https://generativelanguage.googleapis.com/*",
@@ -27,13 +27,11 @@
   ],
   "externally_connectable": {
     "matches": [
-      "https://cophub.vercel.app/*",
-      "http://localhost/*",
-      "http://127.0.0.1/*"
+      "https://copomplus.vercel.app/*"
     ]
   },
   "action": {
-    "default_title": "Capi | clique para abrir o painel",
+    "default_title": "Capi | 1 clique: Colar | 2 cliques: Vincular",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"
@@ -61,8 +59,7 @@
       ],
       "js": [
         "core.js",
-        "content.js",
-        "floating.js"
+        "content.js"
       ],
       "run_at": "document_idle",
       "all_frames": true
@@ -70,8 +67,7 @@
     {
       "matches": [
         "https://teams.microsoft.com/*",
-        "https://teams.cloud.microsoft/*",
-        "https://teams.live.com/*"
+        "https://teams.cloud.microsoft/*"
       ],
       "js": [
         "core.js",
