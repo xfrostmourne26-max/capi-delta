@@ -99,6 +99,12 @@ const CAPI_CONFIG = {
       action: { name: 'check_update' }
     },
     {
+      id: 'bolinha',
+      keywords: ['ocultar bolinha', 'esconder bolinha', 'mostrar bolinha', 'sumir com a bolinha', 'tirar a bolinha'],
+      answer: 'Feito, alternei a bolinha.',
+      action: { name: 'toggle_bolinha' }
+    },
+    {
       id: 'vincular_campos',
       keywords: ['vincular campo', 'vincular os campos', 'vincule os campos', 'vincula os campos'],
       answer: 'Vinculando os campos do SADE.',
@@ -340,6 +346,7 @@ const CAPI_ALLOWED_ACTIONS = new Set([
   'notify',
   'paste_to_sade',
   'open_bind_panel',
+  'toggle_bolinha',
   'check_update',
   'search_SANA',
   'search_copycom',

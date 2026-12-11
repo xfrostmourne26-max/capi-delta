@@ -403,6 +403,11 @@ const ACTIONS = {
     return { ok: await dispatchToTopFrame(tab.id, { type: 'OPEN_QUICK_ACTION' }) };
   },
 
+  async toggle_bolinha() {
+    await alternarBolinha();
+    return { ok: true };
+  },
+
   async open_bind_panel() {
     await triggerAutoBindOnAllTabs(); // vincula antes de mostrar
     const tab = await getActiveTab();
@@ -567,6 +572,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
 /* Ciclo de vida                                                       */
 /* ------------------------------------------------------------------ */
 
+// Mostrar/ocultar a bolinha: clique direito no ícone da extensão.
+async function alternarBolinha() {
+  const { capi_bolinha: v } = await chrome.storage.local.get('capi_bolinha');
+  await chrome.storage.local.set({ capi_bolinha: v === false });
+}
+chrome.contextMenus.onClicked.addListener((info) => { if (info.menuItemId === 'capi-bolinha') alternarBolinha(); });
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({ id: 'capi-bolinha', title: 'Mostrar/ocultar a bolinha do Capi', contexts: ['action'] }, () => void chrome.runtime.lastError);
+});
+
 chrome.runtime.onInstalled.addListener(async (details) => {
   const data = await chrome.storage.local.get(['copycom_output_selector_v1', 'c2s_separator']);
   const updates = {};
@@ -655,6 +670,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'OPEN_TEAMS': // só foca a aba, sem recarregar o Teams
       capiTeamsTab({ url: CAPI_CONFIG.TEAMS_NEWS.URL }).then(sendResponse, () => sendResponse({ ok: false }));
       return true;
+    case 'TOGGLE_BOLINHA':
+      alternarBolinha();
+      return false;
     case 'SADE_HERE':
       if (sender.tab) chrome.storage.session.set({ capi_sade_tab: sender.tab.id });
       return false;

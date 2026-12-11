@@ -473,3 +473,4 @@ chrome.storage.onChanged.addListener((changes, area) => {
 document.querySelectorAll('[data-painel]').forEach((b) => b.addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'OPEN_PANEL_FROM_WEB', mode: b.dataset.painel });
 }));
+document.getElementById('btn-bolinha').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'TOGGLE_BOLINHA' }));

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Capi",
-  "version": "3.5.0",
+  "version": "3.5.1",
   "description": "Capi: a capivara assistente que integra o Copycom, o SANA, o SADE, o Microsoft Teams e os demais sistemas do COPOM.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -15,7 +15,8 @@
     "scripting",
     "alarms",
     "notifications",
-    "sidePanel"
+    "sidePanel",
+    "contextMenus"
   ],
   "host_permissions": [
     "https://cophub.vercel.app/*",
