@@ -5,21 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Capi</title>
 <style>
+  /* Tema do COPOM+ (mesmos tokens do hub). Segue o tema escolhido no hub; o botão ao lado do "IA" também alterna. */
   :root {
+    color-scheme: light;
+    --bg: #f0f3f8; --card: #ffffff; --card-alt: #f1f5f9; --line: #cbd5e1;
+    --txt: #0f172a; --mut: #64748b; --blue: #3d5a80; --green: #16a34a;
+    --pri: #3d5a80; --pri-text: #3d5a80; --btn-sec: #64748b;
+  }
+  :root[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #0f172a;
-    --card: #1e293b;
-    --card-alt: #0b1220;
-    --line: #334155;
-    --txt: #e2e8f0;
-    --mut: #94a3b8;
-    --blue: #2563eb;
-    --green: #16a34a;
+    --bg: #090e17; --card: #121a2f; --card-alt: #0f1626; --line: #334155;
+    --txt: #f8fafc; --mut: #94a3b8; --blue: #4a6d99; --green: #16a34a;
+    --pri: #7c9cc4; --pri-text: #93b4dc; --btn-sec: #334155;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; height: 100vh; display: flex; flex-direction: column;
-    background: var(--bg); color: var(--txt); font: 13px/1.45 system-ui, -apple-system, sans-serif;
+    background: var(--bg); color: var(--txt); font: 13px/1.45 'Inter', system-ui, -apple-system, sans-serif;
   }
   header {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -29,9 +31,10 @@
   header img { width: 34px; height: 34px; border-radius: 10px; }
   header b { font-size: 15px; }
   header small { display: block; color: var(--mut); font-size: 11px; }
+  button.pill { color: var(--pri-text); }
   .pill {
     font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
-    background: var(--card); border: 1px solid var(--line); color: #93c5fd;
+    background: var(--card); border: 1px solid var(--line); color: var(--pri-text);
   }
   .pill.ok { background: #064e3b; border-color: #059669; color: #a7f3d0; }
 
@@ -52,31 +55,31 @@
 
   #log { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .msg { max-width: 90%; padding: 8px 11px; border-radius: 12px; white-space: pre-wrap; word-wrap: break-word; }
-  .me { align-self: flex-end; background: var(--blue); }
+  .me { align-self: flex-end; background: var(--blue); color: #fff; }
   .bot { align-self: flex-start; background: var(--card); border: 1px solid var(--line); }
   .act {
     align-self: flex-start; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
     background: var(--card-alt); border: 1px dashed var(--line); padding: 8px; border-radius: 10px; max-width: 94%;
   }
-  .act code { color: #93c5fd; }
+  .act code { color: var(--pri-text); }
 
   button {
     border: 0; border-radius: 8px; padding: 6px 10px; color: #fff;
     background: var(--blue); cursor: pointer; font: inherit; font-weight: 600;
   }
-  button.sec { background: #334155; }
+  button.sec { background: var(--btn-sec); }
   button.ok { background: var(--green); }
   button.sm { padding: 4px 8px; font-size: 11px; border-radius: 6px; }
 
   #quick { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 8px; }
-  #quick button { background: var(--card); border: 1px solid var(--line); font-size: 11.5px; }
+  #quick button { background: var(--card); color: var(--txt); border: 1px solid var(--line); font-size: 11.5px; }
 
   form#f { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
   input, select {
     padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
     background: var(--card); color: var(--txt); font: inherit; outline: none;
   }
-  input:focus, select:focus { border-color: #38bdf8; }
+  input:focus, select:focus { border-color: var(--pri); }
   form#f input { flex: 1; }
 
   .scroll-pane { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
@@ -101,8 +104,8 @@
   .item-meta small { color: var(--mut); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item-btns { display: flex; gap: 4px; flex-shrink: 0; }
   .kbd {
-    display: inline-block; padding: 2px 6px; border-radius: 5px;
-    background: var(--card-alt); border: 1px solid #38bdf8; color: #e0f2fe;
+    display: inline-block; cursor: pointer; padding: 2px 6px; border-radius: 5px;
+    background: var(--card-alt); border: 1px solid var(--pri); color: var(--pri-text);
     font-family: ui-monospace, monospace; font-size: 11px; font-weight: 700;
   }
   .kbd.recording { background: #7c2d12; border-color: #fb923c; color: #ffedd5; }
@@ -110,6 +113,17 @@
   .form-row { display: flex; gap: 6px; }
   .form-row > * { flex: 1; min-width: 0; }
   label.field-lbl { font-size: 11.5px; font-weight: 600; color: var(--mut); }
+  #upd-banner { display:none; align-items:center; justify-content:space-between; gap:8px; padding:7px 12px; background:#b45309; color:#fff; font-size:12px; }
+  #upd-banner button { background:#fff; color:#b45309; padding:3px 9px; border-radius:6px; font-size:11.5px; }
+  nav.tabs button { position: relative; }
+  nav.tabs .dot { position:absolute; top:2px; right:4px; width:8px; height:8px; border-radius:50%; background:#dc2626; display:none; }
+  textarea { padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--txt); font:inherit; outline:none; resize:vertical; }
+  textarea:focus { border-color: var(--pri); }
+  .aviso { padding:8px 10px; border-radius:8px; background:var(--card-alt); border:1px solid var(--line); display:flex; flex-direction:column; gap:3px; }
+  .aviso.novo { border-color:#dc2626; }
+  .aviso small { color:var(--mut); font-size:11px; }
+  .chk { display:flex; gap:8px; align-items:flex-start; font-size:12px; }
+  .chk input { margin-top:3px; }
 </style>
 </head>
 <body>
@@ -122,12 +136,18 @@
       </div>
     </div>
     <span id="gemini-pill" class="pill">IA</span>
+    <button id="btn-tema" class="pill" type="button" title="Alternar tema claro/escuro" style="cursor:pointer">🌓</button>
   </header>
+
+  <div id="upd-banner"><span id="upd-text"></span><button id="upd-btn" type="button">Atualizar</button></div>
 
   <nav class="tabs">
     <button class="active" data-tab="chat">Chat</button>
+    <button data-tab="avisos">Avisos<span class="dot" id="dot-avisos"></span></button>
     <button data-tab="important">Importantes</button>
     <button data-tab="shortcuts">Atalhos</button>
+    <button data-tab="regras" id="tab-regras" style="display:none">Regras</button>
+    <button data-tab="conta">Conta</button>
     <button data-tab="gemini">IA</button>
   </nav>
 
@@ -135,12 +155,14 @@
   <section id="view-chat" class="view active">
     <div id="log"></div>
     <div id="quick">
-      <button data-q="Abrir o SADE">Abrir SADE</button>
-      <button data-q="Abrir o CopomPlus">Abrir CopomPlus</button>
-      <button data-q="Abrir o canal importante do Teams">Teams Importante</button>
-      <button data-q="Colar o texto do CopomPlus no SADE">Colar no SADE</button>
+      <button data-action="open_site" data-site="sade">Abrir SADE</button>
+      <button data-action="open_site" data-site="copycom">Abrir Copycom</button>
+      <button data-action="open_site" data-site="sida">Abrir SIDA</button>
+      <button data-action="open_site" data-site="teams">Teams Importante</button>
+      <button data-action="paste_to_sade">Colar no SADE</button>
+      <button data-action="open_bind_panel">Vincular campos</button>
+      <button data-action="check_update">Atualizar</button>
       <button data-q="Preciso de suporte">Suporte</button>
-      <button data-q="Verificar atualização da extensão">Atualizar</button>
     </div>
     <form id="f">
       <input id="q" placeholder="Peça algo ao Capi…" autocomplete="off">
@@ -198,6 +220,72 @@
     </div>
   </section>
 
+  <!-- AVISOS PARA TODOS (dono/gerente enviam; todos recebem) -->
+  <section id="view-avisos" class="view">
+    <div class="scroll-pane">
+      <div class="card" id="aviso-compose" style="display:none">
+        <div class="card-head"><span class="card-title">Enviar aviso para TODOS os usuários do Capi</span></div>
+        <div class="muted">Aparece como notificação e no chat de todo mundo que está com o Capi conectado. Só Dono e Gerente enviam.</div>
+        <form id="aviso-form" class="form-grid">
+          <textarea id="aviso-text" rows="3" maxlength="1500" placeholder="Digite o aviso…" required></textarea>
+          <button type="submit" class="ok sm">Enviar aviso a todos</button>
+          <small id="aviso-status" class="muted"></small>
+        </form>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">Avisos e alinhamentos</span><button id="aviso-refresh" class="sec sm" type="button">Atualizar</button></div>
+        <div id="aviso-list" class="form-grid"></div>
+        <small class="muted" id="aviso-hint"></small>
+      </div>
+    </div>
+  </section>
+
+  <!-- REGRAS DE REDAÇÃO (supervisores) -->
+  <section id="view-regras" class="view">
+    <div class="scroll-pane">
+      <div class="card">
+        <div class="card-head"><span class="card-title">Regras / estrutura dos textos</span></div>
+        <div class="muted">O Capi segue estas regras ao gerar o texto de uma ocorrência (ex.: “Abra com o local, depois o fato, depois as providências; sem gírias; tudo em maiúsculas”). Só Supervisor ou superior edita.</div>
+        <form id="regra-form" class="form-grid">
+          <input id="regra-titulo" placeholder="Título (ex.: Estrutura do relato)" required maxlength="120">
+          <textarea id="regra-instr" rows="5" placeholder="Instruções para o Capi…" required maxlength="4000"></textarea>
+          <label class="chk"><input id="regra-ativo" type="checkbox" checked> Regra ativa</label>
+          <div class="form-row"><button type="submit" class="ok sm">Salvar regra</button><button type="button" id="regra-cancel" class="sec sm">Limpar</button></div>
+          <small id="regra-status" class="muted"></small>
+        </form>
+      </div>
+      <div class="card"><div class="card-head"><span class="card-title">Regras cadastradas</span></div><div id="regra-list" class="form-grid"></div></div>
+    </div>
+  </section>
+
+  <!-- CONTA MICROSOFT / TEAMS / VERSÃO -->
+  <section id="view-conta" class="view">
+    <div class="scroll-pane">
+      <div class="card">
+        <div class="card-head"><span class="card-title">Conta Microsoft (Teams)</span></div>
+        <div id="conta-status" class="muted">Verificando…</div>
+        <div class="muted">Conectar libera: IA compartilhada, avisos para todos, pedir suporte e enviar mensagens no Teams em seu nome. Você confirma cada mensagem antes de enviar.</div>
+        <div class="form-row">
+          <button id="conta-login" class="ok sm" type="button">Conectar conta</button>
+          <button id="conta-send" class="sm" type="button">Permitir enviar no Teams</button>
+          <button id="conta-logout" class="sec sm" type="button">Desconectar</button>
+        </div>
+        <small id="conta-msg" class="muted"></small>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">Teams no navegador</span></div>
+        <label class="chk"><input id="pref-autoopen" type="checkbox"> Abrir uma aba fixa do Teams ao iniciar (só se não houver nenhuma aberta — nunca duplica)</label>
+        <label class="chk"><input id="pref-desktop" type="checkbox"> Uso o app do Teams no computador (abrir links pelo app; não abre aba fixa)</label>
+        <div class="muted">Os avisos do Teams só são lidos de uma aba do Teams Web aberta; o app de desktop não pode ser monitorado por extensões.</div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">Versão</span></div>
+        <div id="ver-info" class="muted"></div>
+        <div class="form-row"><button id="ver-check" class="sm" type="button">Verificar atualização</button></div>
+      </div>
+    </div>
+  </section>
+
   <!-- ABA 4: CONEXÃO COM O GEMINI -->
   <section id="view-gemini" class="view">
     <div class="scroll-pane">
@@ -206,11 +294,12 @@
           <span class="card-title">Conectar o Capi à IA</span>
         </div>
         <div class="muted">
-          Opção 1 (Direta): gere uma chave gratuita em <b>aistudio.google.com</b> e cole abaixo.
-          Opção 2 (Equipe): deixe a chave vazia para usar o endpoint Vercel configurado.
+          <b>Opção 1 (recomendada por enquanto): gere uma chave gratuita em aistudio.google.com e
+          cole abaixo.</b> Sem isso, a IA não vai responder — ainda não existe um servidor
+          compartilhado no ar (veja o aviso abaixo do campo de URL).
         </div>
         <form id="gem-form" class="form-grid">
-          <label class="field-lbl" for="gem-key">Chave API do Google AI Studio (opcional se usar servidor)</label>
+          <label class="field-lbl" for="gem-key">Chave API do Google AI Studio</label>
           <input id="gem-key" type="password" placeholder="AIza...">
 
           <label class="field-lbl" for="gem-model">Modelo de IA</label>
@@ -221,8 +310,14 @@
             <option value="gemini-2.5-flash">gemini-2.5-flash</option>
           </select>
 
-          <label class="field-lbl" for="gem-url">URL do Servidor Fallback (Vercel)</label>
-          <input id="gem-url" type="url" placeholder="https://copomplus.vercel.app/api/capi-chat">
+          <label class="field-lbl" for="gem-url">URL do servidor compartilhado (opcional, avançado)</label>
+          <input id="gem-url" type="url" placeholder="https://cophub.vercel.app/api/capi-api">
+          <small class="muted">
+            ⚠️ Esse endereço ainda <b>não está hospedado</b> — hoje é só um exemplo. Deixe vazio e
+            use a chave acima, ou peça para quem administra o hub publicar <code>api/capi-api.js</code> (com a GEMINI_API_KEY)
+            como função serverless no Vercel do hub COPOM+ (passo a passo no README).
+            Enquanto isso não acontecer, o botão abaixo só vai funcionar com a chave preenchida.
+          </small>
 
           <div class="form-row">
             <button type="submit" class="ok sm">Salvar & Testar</button>

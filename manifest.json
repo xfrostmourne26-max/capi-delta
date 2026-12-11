@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Capi",
-  "version": "3.0.0",
-  "description": "Capi: a capivara assistente que integra o CopomPlus, o SADE, o Microsoft Teams e os demais sistemas do COPOM.",
+  "version": "3.3.2",
+  "description": "Capi: assistente dos operadores do COPOM — integra COPHUB, SADE, SANA, Copycom, SIDA e Microsoft Teams.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -10,16 +10,18 @@
     "128": "icons/icon-128.png"
   },
   "permissions": [
-    "storage",
     "activeTab",
-    "scripting",
     "alarms",
+    "contextMenus",
+    "identity",
     "notifications",
-    "sidePanel"
+    "scripting",
+    "sidePanel",
+    "storage"
   ],
   "host_permissions": [
     "https://copomplus.vercel.app/*",
-    "https://copom-wiki.vercel.app/*",
+    "https://cophub.vercel.app/*",
     "https://analyst-relief-app.lovable.app/*",
     "https://login.microsoftonline.com/*",
     "https://generativelanguage.googleapis.com/*",
@@ -27,11 +29,12 @@
   ],
   "externally_connectable": {
     "matches": [
+      "https://cophub.vercel.app/*",
       "https://copomplus.vercel.app/*"
     ]
   },
   "action": {
-    "default_title": "Capi | 1 clique: Colar | 2 cliques: Vincular",
+    "default_title": "Capi | 1 clique: Colar no SADE | 2 cliques: abrir o Capi | botão direito: Vincular campos",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"
@@ -76,5 +79,6 @@
       "run_at": "document_idle",
       "all_frames": false
     }
-  ]
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAporH4YsZvK24OEZdbRD6+yrS4UIaY9WNscOACqrO32C1lbgFCFcC4trUvf9JJkX16zZlASccQibrnEx8XxWlq6+cRtwhQxwlgr4W4PeS7rSw/SY4AGrqpzqXxOuvi1Zf9tM2B2+j20nRaSDGAUZVMH3oC38cs/h/e01aZ8TaXAJGyDytxtSG+pggil8OIcspBWXjsWU0UQe/LGgj6X2jL7OLwqxzx7PANQryzNkHNoSmYuohXISTqgVnneo0sn1i8oXkjQ0IxX1QosG84fhjbiidhbqRr3fCvrkFJiyI/11chZXZzhLNwlMe1BqE06JP6Fe++cuo3OEoWwY94ns6yQIDAQAB"
 }

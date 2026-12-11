@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atualizar o Capi</title>
+<style>
+  :root { color-scheme: light; --bg:#f0f3f8; --card:#fff; --line:#cbd5e1; --txt:#0f172a; --mut:#64748b; --btn:#3d5a80; --ok:#16a34a; --err:#dc2626; }
+  :root[data-theme="dark"] { color-scheme: dark; --bg:#090e17; --card:#121a2f; --line:#334155; --txt:#f8fafc; --mut:#94a3b8; --btn:#4a6d99; --err:#f87171; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--bg); color:var(--txt); font:14px/1.5 'Inter',system-ui,sans-serif; }
+  main { width:min(560px,92vw); background:var(--card); border:1px solid var(--line); border-radius:14px; padding:22px; display:flex; flex-direction:column; gap:12px; }
+  h1 { margin:0; font-size:20px; }
+  .muted { color:var(--mut); font-size:13px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  button, a.btn { border:0; border-radius:9px; padding:9px 14px; color:#fff; background:var(--btn); font:inherit; font-weight:600; cursor:pointer; text-decoration:none; }
+  button.sec, a.btn.sec { background:var(--mut); }
+  button:disabled { opacity:.5; cursor:default; }
+  .bar { height:8px; border-radius:99px; background:var(--line); overflow:hidden; }
+  .bar > i { display:block; height:100%; width:0; background:var(--ok); transition:width .2s; }
+  #msg { white-space:pre-wrap; font-size:13px; }
+  #msg.err { color:var(--err); } #msg.ok { color:var(--ok); }
+  code { background:var(--bg); padding:1px 5px; border-radius:5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🦫 Atualizar o Capi</h1>
+  <div id="ver" class="muted">Verificando versão…</div>
+  <div id="folder" class="muted"></div>
+  <div class="bar"><i id="bar"></i></div>
+  <div id="msg"></div>
+  <div class="row">
+    <button id="btn-pick" class="sec" type="button">Escolher a pasta da extensão</button>
+    <button id="btn-go" type="button" disabled>Atualizar agora</button>
+    <a id="btn-zip" class="btn sec" target="_blank" rel="noopener">Baixar .zip (manual)</a>
+  </div>
+  <div class="muted">
+    A 1ª vez você escolhe a pasta onde o Capi está instalado (a que você carregou em <code>chrome://extensions</code>).
+    Depois é só clicar em “Atualizar agora”: o Capi baixa os arquivos novos do GitHub, grava na pasta e se recarrega.
+    Dica: se o Chrome recusar a pasta, mova o Capi para uma subpasta (ex.: <code>C:\Capi</code>).
+  </div>
+</main>
+<script src="core.js"></script>
+<script src="updater.js"></script>
+<script src="update.js"></script>
+</body>
+</html>
