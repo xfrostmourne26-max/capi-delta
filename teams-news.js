@@ -11,7 +11,6 @@
   let baseline = false;
   let importantSources = [C.DEFAULT_SOURCE];
 
-  const TAG_RX = new RegExp(C.TAG_REGEX, 'i');
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const normalize = (s) =>
     clean(s)
@@ -129,8 +128,7 @@
 
       if (!baseline || !tail.has(el)) continue;
 
-      // Marca !IMPORTANT! vale em QUALQUER conversa aberta; fora isso, só fontes marcadas como importantes.
-      const matched = TAG_RX.test(msg.text) ? C.TAG_SOURCE : matchImportantSource(msg.author);
+      const matched = matchImportantSource(msg.author);
       if (!matched) continue;
 
       chrome.runtime

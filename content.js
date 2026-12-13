@@ -1,14 +1,20 @@
 (() => {
   const IS_TOP = window === window.top;
-  // Páginas do hub COPOM+ (hosts em CAPI_CONFIG.HUB_HOSTS): /copycom = gerador de textos, /sida = naturezas/QA.
+
+  // Define isto JÁ, antes de qualquer outra coisa: toggleAssistantPanel() é "hoisted" (é uma
+  // function declaration), então já existe mesmo que o resto do arquivo ainda não tenha rodado.
+  // Assim, a bolinha flutuante (floating.js) SEMPRE consegue abrir o chat, em QUALQUER site,
+  // mesmo que a detecção de campos do SADE dê erro logo abaixo nesta mesma página.
+  if (IS_TOP) globalThis.capiToggle = () => { try { toggleAssistantPanel(); } catch (e) { console.error('[Capi] Erro ao abrir o chat:', e); } };
+
+  try {
+  // Páginas do hub CopHub (hosts em CAPI_CONFIG.HUB_HOSTS): /copycom = gerador de textos, /sida = naturezas/QA.
   const HUB_HOSTS = (window.CAPI_CONFIG && window.CAPI_CONFIG.HUB_HOSTS) || ['cophub.vercel.app', 'localhost', '127.0.0.1'];
   const IS_HUB = HUB_HOSTS.includes(location.hostname);
-  // Copycom = o site atual (copomplus.vercel.app, qualquer página exceto /sida) OU /copycom do hub.
-  const LEGACY_COPYCOM_HOSTS = (window.CAPI_CONFIG && window.CAPI_CONFIG.LEGACY_COPYCOM_HOSTS) || ['copomplus.vercel.app'];
-  const IS_LEGACY_COPYCOM = LEGACY_COPYCOM_HOSTS.includes(location.hostname) && !/^\/sida(\/|$)/.test(location.pathname);
-  const IS_COPYCOM = IS_LEGACY_COPYCOM || (IS_HUB && /^\/copycom(\/|$)/.test(location.pathname));
-  const COPYCOM_OUTPUT_SELECTOR = '#saida, [data-capi="texto-gerado"], #resultado';
-  const IS_SIDA = IS_HUB && /^\/sida(\/|$)/.test(location.pathname);
+  const IS_COPYCOM = IS_HUB && /^\/copycom(\/|$)/.test(location.pathname);
+  const IS_SANA = IS_HUB && /^\/sana(\/|$)/.test(location.pathname);
+  // Site antigo (ainda em uso por quem não migrou): https://copomplus.vercel.app/ — captura o #resultado dele.
+  const IS_COPOMPLUS = location.hostname === 'copomplus.vercel.app';
 
   // Ponte com as páginas do hub: window.postMessage({source:'capi', id, type, ...}) -> {source:<'copycom'|'sida'>, id, ok, data|error}.
   // (A página só aceita mensagens da própria janela, ou seja, deste content script.)
@@ -29,11 +35,11 @@
   }
 
   async function runSidaSearch(query) {
-    const r = await pageCall('sida', 'sida.buscar', { query: String(query || '') });
+    const r = await pageCall('SANA', 'SANA.buscar', { query: String(query || '') });
     if (!r.ok) return { ok: false, error: r.error };
-    if (!r.data.length) return { ok: true, note: 'Nenhum resultado encontrado no SIDA para essa busca.' };
-    const resumo = r.data.map((i) => `• [${i.tipo}] ${i.titulo}${i.trecho ? ' — ' + i.trecho : ''}`).join('\n');
-    return { ok: true, note: `Encontrei no SIDA:\n${resumo}` };
+    if (!r.data.length) return { ok: true, note: 'Nenhum resultado encontrado no SANA para essa busca.' };
+    const resumo = r.data.map((i) => `• [${i.tipo}] ${i.titulo}${i.trecho ? ' — ' + i.trecho : ''}${i.url ? `\n  ${i.url}` : ''}`).join('\n');
+    return { ok: true, note: `Encontrei no SANA:\n${resumo}` };
   }
 
   async function runCopycomSearch(query) {
@@ -183,6 +189,7 @@
   let copycomBinding = '#saida';
   let separator = ' | ';
   let copycomText = '';
+  let copomplusText = '';
   let shortcutsMap = Shortcuts ? Shortcuts.getDefaultMap() : {};
   let recordingShortcutId = null;
 
@@ -190,6 +197,7 @@
   let renderManualDebugFn = null;
   let renderShortcutsUiFn = null;
   let refreshCopycomFn = null;
+  let refreshCopomplusFn = null;
   let syncSeparatorUiFn = null;
   let syncShortcutBadgesFn = null;
   let syncDrawerGeminiStatusFn = null;
@@ -494,7 +502,7 @@
 
   function autoBindCopycomSaida() {
     if (!IS_COPYCOM) return false;
-    const resultadoEl = document.querySelector(COPYCOM_OUTPUT_SELECTOR);
+    const resultadoEl = document.querySelector('#saida, [data-capi="texto-gerado"]');
     if (!resultadoEl) return false;
 
     const desc = getElementDescriptor(resultadoEl, document, []);
@@ -938,7 +946,7 @@
     hostEl.setAttribute('data-theme', currentTheme);
     const style = document.createElement('style');
     style.textContent = `
-      /* Tema do COPOM+ (mesmos tokens do hub: claro por padrão, escuro quando o hub está no modo noturno) */
+      /* Tema do CopHub (mesmos tokens do hub: claro por padrão, escuro quando o hub está no modo noturno) */
       :host {
         --bg-card:#ffffff; --bg-sub:#f1f5f9; --bg-field:#ffffff; --bg-deep:#f8fafc;
         --txt:#0f172a; --txt2:#334155; --mut:#64748b; --line:#cbd5e1; --line-soft:rgba(15,23,42,0.14);
@@ -961,27 +969,33 @@
         padding: 6px; display: none; flex-direction: column;
         align-items: stretch; gap: 5px; pointer-events: auto;
       }
+      #quick-bar.horizontal { width: auto; }
       #quick-top {
         display: flex; justify-content: space-between; align-items: center; gap: 4px;
         font-weight: 700; color: var(--txt); cursor: grab; padding: 0 2px;
         user-select: none; touch-action: none; letter-spacing: 0.02em;
-        white-space: nowrap;
+        white-space: nowrap; flex: 0 0 auto;
       }
       #quick-top:active { cursor: grabbing; }
-      #quick-bar .cp-preview {
-        max-width: 100%; width: 100%; padding: 3px 6px; font-size: 9.5px;
+      #quick-top .quick-top-acoes { display: flex; align-items: center; gap: 2px; }
+      #quick-bar .dir-btn {
+        cursor: pointer; width: auto; padding: 3px 7px; margin: 0;
+        font-size: 12px; line-height: 1; color: var(--mut);
+        background: var(--bg-sub); border: 1px solid var(--line-soft); border-radius: 4px;
       }
-      #quick-bar .sep-box {
-        width: 100%; justify-content: space-between; padding: 3px 6px;
-      }
-      #quick-bar .sep-box select {
-        flex: 1; min-width: 0; max-width: 120px;
-      }
-      #quick-bar button:not(.close-btn) {
+      #quick-bar .dir-btn:hover { color: var(--txt); border-color: var(--txt); }
+      #quick-bar .quick-botoes { display: flex; flex-direction: column; gap: 5px; }
+      #quick-bar.horizontal .quick-botoes { flex-direction: row; flex-wrap: wrap; }
+      #quick-bar.horizontal button:not(.close-btn):not(.dir-btn) { width: auto; flex: 1 1 auto; }
+      #quick-bar button:not(.close-btn):not(.dir-btn) {
         width: 100%; text-align: left; padding: 5px 7px; font-size: 9.5px;
       }
       #quick-bar .kbd-hint {
         float: right; margin-left: 4px;
+      }
+      #bind-body .src-preview-box { display: flex; flex-direction: column; gap: 4px; }
+      #bind-body .cp-preview {
+        padding: 4px 7px; font-size: 10.5px; background: var(--bg-sub); border-radius: 6px;
       }
       #bind-panel {
         position: fixed; bottom: 10px; right: 10px;
@@ -1051,11 +1065,12 @@
         align-self: flex-start; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
         background: var(--bg-sub); border: 1px dashed var(--line); padding: 7px 9px; border-radius: 9px;
       }
-      .capi-act code { color: var(--pri-text); font-size: 11px; white-space: pre-wrap; }
+      .capi-act code { color: var(--pri-text); font-size: 11px; }
       #capi-api-quick {
-        display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 10px;
+        display: none; flex-wrap: wrap; gap: 5px; padding: 6px 10px;
         border-top: 1px solid var(--line-soft);
       }
+      #capi-api-quick.open { display: flex; }
       #capi-api-quick button {
         background: var(--bg-field); border: 1px solid var(--line); color: var(--txt); font-size: 10.5px; padding: 4px 7px;
       }
@@ -1285,11 +1300,41 @@
   /* Sincronização Copycom e Colagem no SADE                            */
   /* ------------------------------------------------------------------ */
 
+  function readCopomplusOutputElement() {
+    const el = document.querySelector('#resultado, [data-capi="texto-gerado"], textarea, [contenteditable="true"]');
+    return el ? readElementValue(el) : '';
+  }
+
+  function saveCopomplusTextIfChanged(rawText) {
+    const clean = stripLineBreaks(rawText);
+    if (!clean || clean === copomplusText) return;
+    copomplusText = clean;
+    chrome.runtime.sendMessage({ type: 'SAVE_COPOMPLUS_TEXT', text: clean }, () => {
+      if (refreshCopomplusFn) refreshCopomplusFn();
+    });
+  }
+
+  function syncCopomplusIfPresent() {
+    if (!IS_COPOMPLUS) return;
+    const text = readCopomplusOutputElement();
+    if (text) saveCopomplusTextIfChanged(text);
+  }
+
+  function getLatestCopomplusText() {
+    return new Promise((resolve) => {
+      chrome.storage.local.get('copomplusPayload', (res) => {
+        const stored = stripLineBreaks(res.copomplusPayload?.text || '');
+        if (stored) { copomplusText = stored; resolve(stored); return; }
+        resolve(stripLineBreaks(copomplusText || ''));
+      });
+    });
+  }
+
   function readCopycomOutputElement() {
     const boundDesc = copycomBinding || '#saida';
     const el =
       queryElementByDescriptor(boundDesc) ||
-      document.querySelector(`${COPYCOM_OUTPUT_SELECTOR}, textarea, [contenteditable="true"]`);
+      document.querySelector('#saida, [data-capi="texto-gerado"], #resultado, textarea, [contenteditable="true"]');
     return el ? readElementValue(el) : '';
   }
 
@@ -1355,7 +1400,7 @@
     return cleanRedundantRegion(t, true);
   }
 
-  function buildFormattedParts(includeCopycom = true, latestCpText = '') {
+  function buildFormattedParts(fonte = 'copycom', latestExtraText = '') {
     const getVal = (k, isLocation = false) => {
       if (!bindings[k]) return '';
       const el = queryElementByDescriptor(bindings[k]);
@@ -1376,9 +1421,9 @@
       semCidade(getVal('complemento', true))
     ].filter(Boolean);
 
-    if (includeCopycom) {
-      const cp = applyCase(cleanRedundantRegion(latestCpText, false));
-      if (cp) parts.push(cp);
+    if (fonte !== 'sade') {
+      const extra = applyCase(cleanRedundantRegion(latestExtraText, false));
+      if (extra) parts.push(extra);
     }
 
     return parts;
@@ -1403,17 +1448,23 @@
     return applyCase(`${sadeBlock}${sep}${cleanedExisting}`);
   }
 
-  async function transferToDescricao(includeCopycom = true) {
+  async function transferToDescricao(fonte = 'copycom', remoto = false, textoCapi = '') {
     autoDetectSadeFields();
+    const incluiExtra = fonte !== 'sade';
 
     const descEl = bindings.descricao ? queryElementByDescriptor(bindings.descricao) : null;
     if (!descEl) {
-      showToast('Vincule "DESCRIÇÃO" (botão direito no ícone → Vincular campos, ou Alt+Shift+V).');
+      const ir = remoto ? null : await chrome.runtime.sendMessage({ type: 'FOCUS_SADE', fonte, texto: textoCapi }).catch(() => null);
+      if (!ir?.ok) showToast(ir?.error || 'Não achei o SADE. Abra a aba dele e peça ao Capi para vincular os campos.');
       return;
     }
+    chrome.runtime.sendMessage({ type: 'SADE_HERE' }).catch(() => {});
 
-    const latestCp = includeCopycom ? await getLatestCopycomText() : '';
-    const newParts = buildFormattedParts(includeCopycom, latestCp);
+    const latestExtra = fonte === 'copomplus' ? await getLatestCopomplusText()
+      : fonte === 'copycom' ? await getLatestCopycomText()
+      : fonte === 'capi' ? stripLineBreaks(String(textoCapi || ''))
+      : '';
+    const newParts = buildFormattedParts(fonte, latestExtra);
     if (!newParts.length) {
       showToast('Nenhum dado para colar.');
       return;
@@ -1422,14 +1473,15 @@
     const sep = formatSeparator(separator);
     const savedExistingText = readElementValue(descEl);
 
-    const finalOutput = includeCopycom
+    const finalOutput = incluiExtra
       ? applyCase(newParts.join(sep).trim())
       : prependWithoutDuplicateBlock(savedExistingText, newParts, sep);
 
     clearElementValue(descEl);
     writeElementValue(descEl, finalOutput);
 
-    showToast(includeCopycom ? 'Colado SADE + Copycom!' : 'Colado SÓ SADE antes do texto!');
+    const legendas = { sade: 'Colado SÓ SADE antes do texto!', copycom: 'Colado SADE + Copycom!', copomplus: 'Colado SADE + COP+!', capi: 'Colado SADE + texto da Capi!' };
+    showToast(legendas[fonte] || 'Colado!');
   }
 
   /* ------------------------------------------------------------------ */
@@ -1453,7 +1505,7 @@
     const statusPill = document.createElement('span');
     statusPill.className = 'capi-status-pill';
     statusPill.textContent = 'IA';
-    titleWrap.append(title, statusPill);
+    titleWrap.append(title);
 
     const headerBtns = document.createElement('div');
     headerBtns.style.cssText = 'display:flex;align-items:center;gap:5px;';
@@ -1475,7 +1527,7 @@
 
     const cfgHint = document.createElement('div');
     cfgHint.style.cssText = 'font-size:11px;color:var(--mut);line-height:1.3;';
-    cfgHint.textContent = 'Sem isso a IA não responde ainda (não há servidor compartilhado no ar). Cole sua chave gratuita do Google AI Studio (aistudio.google.com):';
+    cfgHint.textContent = 'Opcional: a IA já usa o servidor do CopHub. Só preencha para usar sua própria chave:';
 
     const keyInput = document.createElement('input');
     keyInput.type = 'password';
@@ -1531,8 +1583,8 @@
       return d;
     };
 
-    const appendAction = (a, fromUser = false) => {
-      const NEEDS_CONFIRM = window.CAPI_CONFIRM_ACTIONS || new Set(['open_site', 'paste_to_sade']);
+    const appendAction = (a) => {
+      const NEEDS_CONFIRM = new Set(); // o usuário já pediu: executa direto
       const exec = () => {
         if (a.name === 'paste_to_sade') {
           toggleQuickBarModal();
@@ -1545,14 +1597,11 @@
           return;
         }
         chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args: a.args }, (r) => {
-          void chrome.runtime.lastError;
           appendMsg(window.CapiUpdate.formatActionResult(a.name, r), 'bot');
         });
       };
 
-      // clique do próprio usuário nos atalhos abre direto; ação sugerida pela IA continua pedindo confirmação
-      const userSafe = fromUser && ['open_site', 'paste_to_sade'].includes(a.name);
-      if (!NEEDS_CONFIRM.has(a.name) || userSafe) {
+      if (!NEEDS_CONFIRM.has(a.name)) {
         exec();
         return;
       }
@@ -1561,7 +1610,7 @@
       box.className = 'capi-act';
       const lbl = document.createElement('span');
       lbl.innerHTML = 'Executar <code></code>?';
-      lbl.querySelector('code').textContent = window.capiDescribeAction ? window.capiDescribeAction(a) : a.name;
+      lbl.querySelector('code').textContent = a.name;
       const ok = makeBtn('Sim', 'var(--btn)', 'btn-sm');
       const no = makeBtn('Não', 'var(--btn-sec)', 'btn-sm');
       ok.onclick = () => {
@@ -1613,16 +1662,8 @@
       ['Copycom', { name: 'open_site', args: { site: 'copycom' } }],
       ['Teams Importante', { name: 'open_site', args: { site: 'teams' } }],
       ['Colar no SADE', { name: 'paste_to_sade', args: {} }],
-      ['Vincular campos', { name: 'open_bind_panel', args: {} }],
       ['Atualizar', { name: 'check_update', args: {} }]
     ].forEach(([label, action]) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = label;
-      b.addEventListener('click', () => appendAction(action, true));
-      quickRow.appendChild(b);
-    });
-    [['Abas', { name: 'list_tabs', args: {} }], ['Ler aba', { name: 'read_tab', args: {} }]].forEach(([label, action]) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = label;
@@ -1655,6 +1696,12 @@
       sendChat(val);
     });
 
+    const sugBtn = makeBtn('💡', 'var(--btn-sec)', 'btn-sm');
+    sugBtn.type = 'button';
+    sugBtn.title = 'Sugestões';
+    sugBtn.onclick = () => quickRow.classList.toggle('open');
+    quickRow.addEventListener('click', () => quickRow.classList.remove('open'));
+    formEl.prepend(sugBtn);
     chatDrawerEl.append(header, cfgBox, logEl, quickRow, formEl);
     shadowRoot.appendChild(chatDrawerEl);
     makeDraggable(chatDrawerEl, header);
@@ -1665,7 +1712,7 @@
       const hist = Gemini ? await Gemini.loadHistory() : [];
       if (!hist.length) {
         appendMsg(
-          'Oi! Sou o Capi 🦫 Conectado à IA para ajudar no SADE, Copycom, SIDA e avisos importantes do Teams.',
+          'Oi! Sou o Capi 🦫 Conectado à IA para ajudar no SADE, Copycom, SANA e avisos importantes do Teams.',
           'bot'
         );
       } else {
@@ -1714,6 +1761,12 @@
     p.style.display = isHidden ? 'block' : 'none';
   }
 
+  if (IS_TOP) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg?.type === 'DO_PASTE') transferToDescricao(msg.fonte, true, msg.texto);
+    });
+  }
+
   async function toggleAssistantPanel() {
     const drawer = buildChatDrawer();
     const drawerVisible = drawer.style.display === 'flex';
@@ -1751,10 +1804,13 @@
         toggleBindPanelModal();
         break;
       case 'pasteSadeOnly':
-        transferToDescricao(false);
+        transferToDescricao('sade');
         break;
       case 'pasteSadeCp':
-        transferToDescricao(true);
+        transferToDescricao('copycom');
+        break;
+      case 'pasteSadeCopomplus':
+        transferToDescricao('copomplus');
         break;
       case 'toggleAssistant':
         toggleAssistantPanel();
@@ -1784,7 +1840,14 @@
     const top = document.createElement('div');
     top.id = 'quick-top';
     const titleSpan = document.createElement('span');
-    titleSpan.textContent = 'COPYCOM → SADE';
+    titleSpan.textContent = 'COLAR NO SADE';
+
+    // Discreto, ao lado do × — alterna os botões entre empilhados (padrão) e lado a lado.
+    const dirBtn = document.createElement('button');
+    dirBtn.type = 'button';
+    dirBtn.className = 'dir-btn';
+    dirBtn.title = 'Alternar botões: vertical / horizontal';
+    dirBtn.textContent = '↔'; // ícone já aparece na hora; o estado salvo só ajusta se for diferente
 
     const closeBtn = document.createElement('button');
     closeBtn.className = 'close-btn';
@@ -1793,47 +1856,51 @@
       quickBarEl.style.display = 'none';
     });
 
-    top.append(titleSpan, closeBtn);
+    const acoes = document.createElement('div');
+    acoes.className = 'quick-top-acoes';
+    acoes.append(dirBtn, closeBtn);
+    top.append(titleSpan, acoes);
 
-    const cpPreview = document.createElement('div');
-    cpPreview.className = 'cp-preview';
-
-    refreshCopycomFn = () => {
-      const clean = applyCase(cleanRedundantRegion(copycomText, false));
-      if (clean) {
-        cpPreview.innerHTML = `<strong style="color:var(--ok-text);">COPYCOM:</strong> ${clean.slice(0, 22)}${clean.length > 22 ? '…' : ''}`;
-      } else {
-        cpPreview.innerHTML = `<span style="color:var(--mut);">COPYCOM: aguardando...</span>`;
-      }
+    const aplicarDirecao = (horizontal) => {
+      quickBarEl.classList.toggle('horizontal', horizontal);
+      dirBtn.textContent = horizontal ? '↕' : '↔';
     };
+    chrome.storage.local.get('capi_quickbar_dir', (res) => aplicarDirecao(res.capi_quickbar_dir === 'horizontal'));
+    dirBtn.addEventListener('click', () => {
+      const horizontal = !quickBarEl.classList.contains('horizontal');
+      aplicarDirecao(horizontal);
+      chrome.storage.local.set({ capi_quickbar_dir: horizontal ? 'horizontal' : 'vertical' });
+    });
 
-    const sepControl = buildSeparatorControl();
+    // Só os 3 botões — preview do Copycom/COP+ e o separador moraram para o painel de Vínculos (duplo clique).
+    const botoesBox = document.createElement('div');
+    botoesBox.className = 'quick-botoes';
 
     const btnPasteWithCp = makeBtn('', '#16a34a');
-    btnPasteWithCp.addEventListener('click', () => transferToDescricao(true));
+    btnPasteWithCp.addEventListener('click', () => transferToDescricao('copycom'));
 
     const btnPasteOnlySade = makeBtn('', 'var(--btn)');
-    btnPasteOnlySade.addEventListener('click', () => transferToDescricao(false));
+    btnPasteOnlySade.addEventListener('click', () => transferToDescricao('sade'));
 
-    const btnOpenBind = makeBtn('', 'var(--btn-sec)');
-    btnOpenBind.title = 'Abrir Vincular Campos e Atalhos';
-    btnOpenBind.addEventListener('click', () => toggleBindPanelModal());
+    const btnPasteCopomplus = makeBtn('', '#7c3aed');
+    btnPasteCopomplus.addEventListener('click', () => transferToDescricao('copomplus'));
+
+    botoesBox.append(btnPasteOnlySade, btnPasteWithCp, btnPasteCopomplus);
 
     syncShortcutBadgesFn = () => {
       if (!Shortcuts) return;
       const scCp = Shortcuts.formatShortcut(shortcutsMap.pasteSadeCp);
       const scSade = Shortcuts.formatShortcut(shortcutsMap.pasteSadeOnly);
-      const scBind = Shortcuts.formatShortcut(shortcutsMap.toggleBindPanel);
-      btnPasteWithCp.innerHTML = `COLAR SADE + COPYCOM <span class="kbd-hint">${scCp}</span>`;
-      btnPasteOnlySade.innerHTML = `COLAR SÓ SADE <span class="kbd-hint">${scSade}</span>`;
-      btnOpenBind.innerHTML = `VINCULAR / ATALHOS <span class="kbd-hint">${scBind}</span>`;
+      const scCopomplus = Shortcuts.formatShortcut(shortcutsMap.pasteSadeCopomplus);
+      btnPasteWithCp.innerHTML = `SADE + COPYCOM <span class="kbd-hint">${scCp}</span>`;
+      btnPasteOnlySade.innerHTML = `SÓ SADE <span class="kbd-hint">${scSade}</span>`;
+      btnPasteCopomplus.innerHTML = `SADE + COP+ <span class="kbd-hint">${scCopomplus}</span>`;
     };
     syncShortcutBadgesFn();
 
-    quickBarEl.append(top, cpPreview, sepControl, btnPasteWithCp, btnPasteOnlySade, btnOpenBind);
+    quickBarEl.append(top, botoesBox);
     shadowRoot.appendChild(quickBarEl);
     makeDraggable(quickBarEl, top);
-    refreshCopycomFn();
     return quickBarEl;
   }
 
@@ -1998,7 +2065,7 @@
 
       const status = document.createElement('span');
       status.style.color = 'var(--mut)';
-      status.textContent = `Saída: ${copycomBinding || '#resultado'}`;
+      status.textContent = `Saída: ${copycomBinding || '#saida'}`;
 
       const btnBind = makeBtn('Vincular Saída', 'var(--btn)');
       btnBind.addEventListener('click', () => {
@@ -2011,7 +2078,7 @@
         });
       });
 
-      const btnSync = makeBtn('Atualizar saída', '#16a34a');
+      const btnSync = makeBtn('Atualizar #saida', '#16a34a');
       btnSync.addEventListener('click', () => {
         syncCopycomIfPresent();
         showToast('Despacho atualizado!');
@@ -2031,12 +2098,41 @@
 
       const sepControl = buildSeparatorControl();
       const btnPasteWithCp = makeBtn('COLAR SADE + COPYCOM', '#16a34a');
-      btnPasteWithCp.addEventListener('click', () => transferToDescricao(true));
+      btnPasteWithCp.addEventListener('click', () => transferToDescricao('copycom'));
 
       const btnPasteOnlySade = makeBtn('COLAR SÓ SADE', 'var(--btn)');
-      btnPasteOnlySade.addEventListener('click', () => transferToDescricao(false));
+      btnPasteOnlySade.addEventListener('click', () => transferToDescricao('sade'));
 
-      toolbar.append(btnDetect, sepControl, btnPasteWithCp, btnPasteOnlySade);
+      const btnPasteCopomplus = makeBtn('COLAR SADE + COP+', '#7c3aed');
+      btnPasteCopomplus.addEventListener('click', () => transferToDescricao('copomplus'));
+
+      toolbar.append(btnDetect, sepControl, btnPasteWithCp, btnPasteOnlySade, btnPasteCopomplus);
+
+      // Pré-visualização (debug): o que o Capi está lendo do Copycom e do COP+ agora mesmo.
+      const previewBox = document.createElement('div');
+      previewBox.className = 'src-preview-box';
+
+      const cpPreview = document.createElement('div');
+      cpPreview.className = 'cp-preview';
+      refreshCopycomFn = () => {
+        const clean = applyCase(cleanRedundantRegion(copycomText, false));
+        cpPreview.innerHTML = clean
+          ? `<strong style="color:var(--ok-text);">COPYCOM:</strong> ${clean.slice(0, 60)}${clean.length > 60 ? '…' : ''}`
+          : `<span style="color:var(--mut);">COPYCOM: aguardando...</span>`;
+      };
+
+      const cpPlusPreview = document.createElement('div');
+      cpPlusPreview.className = 'cp-preview';
+      refreshCopomplusFn = () => {
+        const clean = applyCase(cleanRedundantRegion(copomplusText, false));
+        cpPlusPreview.innerHTML = clean
+          ? `<strong style="color:#a78bfa;">COP+:</strong> ${clean.slice(0, 60)}${clean.length > 60 ? '…' : ''}`
+          : `<span style="color:var(--mut);">COP+: aguardando...</span>`;
+      };
+
+      previewBox.append(cpPreview, cpPlusPreview);
+      refreshCopycomFn();
+      refreshCopomplusFn();
 
       const listEl = document.createElement('div');
       listEl.className = 'fields-grid';
@@ -2083,7 +2179,7 @@
         });
       };
 
-      body.append(toolbar, listEl, buildShortcutsBox(), buildManualInspectorBox());
+      body.append(toolbar, previewBox, listEl, buildShortcutsBox(), buildManualInspectorBox());
       renderBindingsFn();
     }
 
@@ -2253,6 +2349,7 @@
       copycomBinding = res[STORAGE_KEY_COPYCOM_BINDING] || '#saida';
       separator = formatSeparator(res[STORAGE_KEY_SEPARATOR] || ' | ');
       copycomText = res.copycomPayload?.text || '';
+      copomplusText = res.copomplusPayload?.text || '';
       if (Shortcuts) {
         shortcutsMap = Shortcuts.resolveShortcuts(res[Shortcuts.STORAGE_KEY]);
       }
@@ -2296,12 +2393,21 @@
     setInterval(syncCopycomIfPresent, 600);
   }
 
+  if (IS_COPOMPLUS) {
+    setInterval(syncCopomplusIfPresent, 1500);   // site antigo não avisa sozinho: espiamos de tempos em tempos
+    const obsCp = new MutationObserver(() => {
+      clearTimeout(obsCp._t);
+      obsCp._t = setTimeout(syncCopomplusIfPresent, 80);
+    });
+    obsCp.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  }
+
   chrome.storage.local.get('capi_theme', (r) => {
     currentTheme = r.capi_theme === 'dark' ? 'dark' : 'light';
     if (hostEl) hostEl.setAttribute('data-theme', currentTheme);
   });
 
-  // Nas páginas do hub (Copycom/SIDA/Hub), repassa o tema escolhido no header para a extensão.
+  // Nas páginas do hub (Copycom/SANA/Hub), repassa o tema escolhido no header para a extensão.
   if (IS_HUB && IS_TOP && document.querySelector('meta[name="capi:page"]')) {
     const pushTheme = () => {
       const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
@@ -2369,26 +2475,13 @@
         sendResponse({ ok: true });
       }
 
-      if (msg?.type === 'OPEN_CHAT_DRAWER') {
-        const d = buildChatDrawer();
-        d.style.display = 'flex';
-        if (syncDrawerGeminiStatusFn) syncDrawerGeminiStatusFn();
-        setTimeout(() => shadowRoot?.getElementById('capi-api-input')?.focus(), 30);
-        sendResponse({ ok: true });
-      }
-
-      if (msg?.type === 'RUN_PASTE') {
-        transferToDescricao(Boolean(msg.withCopycom));
-        sendResponse({ ok: true });
-      }
-
       if (msg?.type === 'OPEN_BIND_PANEL') {
         toggleBindPanelModal();
         sendResponse({ ok: true });
       }
 
-      if (msg?.type === 'SIDA_SEARCH') {
-        (IS_SIDA ? runSidaSearch(msg.query) : Promise.resolve({ ok: false, error: 'Esta aba não é o SIDA.' })).then(sendResponse);
+      if (msg?.type === 'SANA_SEARCH') {
+        (IS_SANA ? runSidaSearch(msg.query) : Promise.resolve({ ok: false, error: 'Esta aba não é o SANA.' })).then(sendResponse);
         return true;
       }
 
@@ -2402,5 +2495,8 @@
         return true;
       }
     });
+  }
+  } catch (e) {
+    console.error('[Capi] Erro ao preparar esta página (a bolinha e o chat continuam funcionando):', e);
   }
 })();

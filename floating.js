@@ -11,16 +11,10 @@
   if (CAPI_CONFIG.HUB_HOSTS.includes(location.hostname)) {
     document.documentElement.dataset.capiVersion = chrome.runtime.getManifest().version;
     window.addEventListener('message', (e) => {
-      if (e.source !== window || e.data?.source !== 'cophub') return;
-      if (e.data.type === 'open-teams') {
-        chrome.runtime.sendMessage({ type: 'OPEN_TEAMS' }, (res) => {
-          window.postMessage({ source: 'capi-teams', ok: Boolean(res?.ok) }, location.origin);
-        });
-      } else if (e.data.type === 'whoami') {
-        chrome.runtime.sendMessage({ type: 'WHOAMI' }, (res) => {
-          window.postMessage({ source: 'capi-whoami', ok: Boolean(res?.ok), email: res?.email, name: res?.name }, location.origin);
-        });
-      }
+      if (e.source !== window || e.data?.source !== 'cophub' || e.data.type !== 'open-teams') return;
+      chrome.runtime.sendMessage({ type: 'OPEN_TEAMS' }, (res) => {
+        window.postMessage({ source: 'capi-teams', ok: Boolean(res?.ok) }, location.origin);
+      });
     });
   }
   const host = document.createElement('div');
@@ -34,12 +28,27 @@
   const balao = root.getElementById('b');
   const img = root.querySelector('img');
   let timer;
+  let prefsAtual = {};
   const falar = (t) => {
+    if (prefsAtual.baloes === false) return; // o usuário desligou os balões de mensagem
     balao.textContent = t;
     balao.hidden = false;
     clearTimeout(timer);
     timer = setTimeout(() => { balao.hidden = true; }, 12000);
   };
+
+  // 'sempre' | 'policia' (só nos sites do CopHub/Copycom/SANA, COP+ antigo e SADE) | 'nunca'.
+  function bolinhaPermitida(prefs) {
+    const modo = prefs?.bolinha || 'sempre';
+    if (modo === 'nunca') return false;
+    if (modo === 'sempre') return true;
+    const policiais = new Set([...(CAPI_CONFIG.HUB_HOSTS || []), 'copomplus.vercel.app']);
+    try {
+      const sadeHost = CAPI_CONFIG.SITES?.sade?.url ? new URL(CAPI_CONFIG.SITES.sade.url).hostname : '';
+      if (sadeHost) policiais.add(sadeHost);
+    } catch (_) {}
+    return policiais.has(location.hostname);
+  }
   const bola = root.querySelector('button');
   let arrasto = null, moveu = false;
   const posicionar = (x, y) => {
@@ -82,9 +91,10 @@
     const n = inbox.filter((m) => !m.read);
     if (n.length) falar(FALAS.msg(n.length, n[0].sourceLabel || 'Teams'));
   };
-  chrome.storage.local.get(['capi_inbox', 'capi_icon', 'capi_new_version', 'capi_pos', 'capi_falas', 'capi_bolinha'], (d) => {
+  chrome.storage.local.get(['capi_inbox', 'capi_icon', 'capi_new_version', 'capi_pos', 'capi_falas', 'capi_prefs'], (d) => {
+    prefsAtual = d.capi_prefs || {};
     img.src = d.capi_icon || '';
-    host.style.display = d.capi_bolinha === false ? 'none' : '';
+    host.style.display = bolinhaPermitida(prefsAtual) ? '' : 'none';
     document.documentElement.appendChild(host);
     if (d.capi_new_version) falar(FALAS.update(d.capi_new_version));
     else naoLidas(d.capi_inbox);
@@ -92,7 +102,10 @@
     falarDoSite(d.capi_falas);
   });
   chrome.storage.onChanged.addListener((c) => {
-    if (c.capi_bolinha) host.style.display = c.capi_bolinha.newValue === false ? 'none' : '';
+    if (c.capi_prefs) {
+      prefsAtual = c.capi_prefs.newValue || {};
+      host.style.display = bolinhaPermitida(prefsAtual) ? '' : 'none';
+    }
     if (c.capi_icon) img.src = c.capi_icon.newValue;
     if (document.visibilityState !== 'visible') return;
     if (c.capi_inbox && (c.capi_inbox.newValue?.length || 0) && c.capi_inbox.newValue[0].id !== c.capi_inbox.oldValue?.[0]?.id) naoLidas(c.capi_inbox.newValue);

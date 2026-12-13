@@ -1,4 +1,4 @@
-importScripts('core.js', 'graph.js');
+importScripts('core.js', 'teams-tab.js', 'seasons.js');
 
 const DOUBLE_CLICK_MS = 400;
 const IMPORTANT_SOURCES_KEY = 'capi_important_sources';
@@ -8,22 +8,9 @@ const lastClickByTab = new Map();
 const pendingClickTimers = new Map();
 const sidePanelPorts = new Map(); // windowId -> Set<Port>
 
-const GH_PREFIX = CAPI_CONFIG.GITHUB_SUBDIR ? CAPI_CONFIG.GITHUB_SUBDIR.replace(/^\/+|\/+$/g, '') + '/' : '';
 const REMOTE_MANIFEST_URL =
-  `https://raw.githubusercontent.com/${CAPI_CONFIG.GITHUB_REPO}/${CAPI_CONFIG.GITHUB_BRANCH}/${GH_PREFIX}manifest.json`;
-const UPDATE_PAGE = chrome.runtime.getURL('update.html');
-
-// Abre (ou foca) a tela de atualização — nunca duplica a aba.
-async function openUpdatePage() {
-  const [existing] = await chrome.tabs.query({ url: UPDATE_PAGE });
-  if (existing) {
-    await chrome.tabs.update(existing.id, { active: true });
-    await chrome.windows.update(existing.windowId, { focused: true });
-  } else {
-    await chrome.tabs.create({ url: UPDATE_PAGE });
-  }
-}
-const GITHUB_RELEASES_URL = `https://github.com/${CAPI_CONFIG.GITHUB_REPO}/releases/latest`;
+  `https://raw.githubusercontent.com/${CAPI_CONFIG.GITHUB_REPO}/${CAPI_CONFIG.GITHUB_BRANCH}/manifest.json`;
+const GITHUB_RELEASES_URL = `https://github.com/${CAPI_CONFIG.GITHUB_REPO}/archive/refs/heads/${CAPI_CONFIG.GITHUB_BRANCH}.zip`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -84,14 +71,9 @@ async function checkLatestVersionFromGitHub() {
   }
 }
 
-// Instalação pela loja (Chrome/Edge) tem "update_url" no manifest; pacote descompactado/GitHub não tem.
-const isStoreInstall = () => Boolean(chrome.runtime.getManifest().update_url);
-
 async function smartUpdate() {
   const store = await updateViaStore();
   if (store.updating) return { ...store, source: 'store' };
-  // Pela loja: quem manda é a loja (a revisão pode demorar). Não avisar versão "nova" do GitHub que ainda não foi aprovada.
-  if (isStoreInstall()) return { ...store, installed: true, updateAvailable: false, source: 'store' };
   const gh = await checkLatestVersionFromGitHub();
   return { ...gh, source: 'github', storeStatus: store.status };
 }
@@ -143,7 +125,6 @@ async function ensureDefaultImportantSource() {
 }
 
 function findMatchingImportantSource(item, sources) {
-  if (item.sourceId === 'tag-important') return CAPI_CONFIG.TEAMS_NEWS.TAG_SOURCE;
   const active = (sources || []).filter((s) => s && s.important !== false);
   if (!active.length) return null;
 
@@ -184,10 +165,7 @@ async function syncImportantBadge() {
   const sources = await ensureDefaultImportantSource();
   const activeIds = new Set(sources.filter((s) => s.important !== false).map((s) => s.id));
   const { capi_inbox = [] } = await chrome.storage.local.get('capi_inbox');
-  const { capi_avisos = [], capi_avisos_read = 0 } = await chrome.storage.local.get(['capi_avisos', 'capi_avisos_read']);
-  const unread =
-    capi_inbox.filter((n) => !n.read && (activeIds.has(n.sourceId) || n.sourceId === 'tag-important')).length +
-    capi_avisos.filter((a) => a.id > capi_avisos_read).length;
+  const unread = capi_inbox.filter((n) => !n.read && activeIds.has(n.sourceId)).length;
   chrome.action.setBadgeBackgroundColor({ color: '#2563eb' });
   chrome.action.setBadgeText({ text: unread > 0 ? String(unread) : '' });
 }
@@ -285,6 +263,24 @@ function closeNativeSidePanel(windowId) {
   return true;
 }
 
+async function irParaSade(fonte, origem, texto) {
+  const { capi_sade_tab: id } = await chrome.storage.session.get('capi_sade_tab');
+  const tab = (id && (await chrome.tabs.get(id).catch(() => null))) ||
+    (await chrome.tabs.query({})).find((t) => /\bsade\b/i.test(`${t.title} ${t.url}`));
+  if (!tab) return { ok: false, error: 'Não encontrei a aba do SADE. Abra-a e tente de novo.' };
+  if (tab.id === origem) return { ok: false };
+  await chrome.tabs.update(tab.id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true });
+  await ensureContentScriptReady(tab.id);
+  return { ok: await dispatchToTopFrame(tab.id, { type: 'DO_PASTE', fonte, texto }) };
+}
+
+// Frases do balão publicadas no CopHub: muda na Vercel, sem lançar atualização.
+async function capiBuscarFalas() {
+  const res = await fetch(`${CAPI_HUB_URL}/capi-falas.json`, { cache: 'no-store' });
+  if (res.ok) await chrome.storage.local.set({ capi_falas: await res.json() });
+}
+
 async function toggleSidePanelForWindow(windowId) {
   if (typeof windowId !== 'number') return { ok: false, useDrawer: true };
   if (closeNativeSidePanel(windowId)) {
@@ -304,28 +300,6 @@ async function toggleSidePanelForWindow(windowId) {
 /* Ações do assistente (allowlist de segurança)                        */
 /* ------------------------------------------------------------------ */
 
-const TEAMS_HOSTS = ['teams.microsoft.com', 'teams.cloud.microsoft', 'teams.live.com'];
-const isTeamsUrl = (u) => {
-  try { return TEAMS_HOSTS.includes(new URL(u).hostname); } catch (_) { return false; }
-};
-
-/** Melhor aba de Teams já aberta (fixada > com canal padrão > qualquer uma). */
-async function findTeamsTab() {
-  const tabs = (await chrome.tabs.query({})).filter((t) => t.url && isTeamsUrl(t.url));
-  if (!tabs.length) return null;
-  const tokens = extractTeamsTokens(CAPI_CONFIG.TEAMS_NEWS.URL);
-  const score = (t) =>
-    (t.pinned ? 4 : 0) + ([...extractTeamsTokens(t.url)].some((x) => tokens.has(x)) ? 2 : 0) + (t.active ? 1 : 0);
-  return tabs.sort((a, b) => score(b) - score(a))[0];
-}
-
-async function getTeamsPrefs() {
-  const p = await chrome.storage.local.get(['capi_teams_auto_open', 'capi_teams_prefer_desktop']);
-  return { autoOpen: p.capi_teams_auto_open !== false, preferDesktop: p.capi_teams_prefer_desktop === true };
-}
-
-const toDesktopTeamsUrl = (u) => String(u).replace(/^https:\/\/teams\.(?:microsoft\.com|cloud\.microsoft)\//, 'msteams:/');
-
 function isAllowedUrl(url) {
   try {
     const u = new URL(url);
@@ -344,9 +318,23 @@ function isAllowedUrl(url) {
   }
 }
 
+// A aba "ativa agora" não pode depender de qual JANELA tem foco do sistema operacional no
+// instante exato em que o chat/menu dispara uma ação — isso falhava sempre que o usuário
+// clicava num botão do painel lateral (o foco do SO, nesse momento, está no painel, não na
+// janela do site). Por isso rastreamos a última aba realmente usada, o tempo todo, e usamos
+// ela: funciona não importa qual janela ou site esteja em foco quando a ação é pedida.
+let capiUltimaAbaId = null;
+chrome.tabs.onActivated.addListener(({ tabId }) => { capiUltimaAbaId = tabId; });
+chrome.tabs.onRemoved.addListener((tabId) => { if (capiUltimaAbaId === tabId) capiUltimaAbaId = null; });
+chrome.tabs.query({ active: true }).then((tabs) => { if (tabs[0]) capiUltimaAbaId = tabs[0].id; });
+
 async function getActiveTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  return tab || null;
+  if (capiUltimaAbaId != null) {
+    const tab = await chrome.tabs.get(capiUltimaAbaId).catch(() => null);
+    if (tab) return tab;
+  }
+  const [fallback] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return fallback || null;
 }
 
 /* Acha (ou abre) a aba de uma página do hub e conversa com o content script dela. */
@@ -380,98 +368,7 @@ async function queryHubPage(siteKey, messageType, payload, { keepBackground }) {
   return { ok: false, error: `Não consegui falar com a aba de ${CAPI_CONFIG.SITES[siteKey].label} (${lastErr}). Abra a página uma vez e tente de novo.` };
 }
 
-/* ------------------------------------------------------------------ */
-/* Abas dos sistemas permitidos (COPHUB, SADE, SANA, COPYCOM, SIDA, Teams) */
-/* ------------------------------------------------------------------ */
-
-function systemOfUrl(url) {
-  let u;
-  try { u = new URL(url); } catch (_) { return null; }
-  if (isTeamsUrl(url)) return 'teams';
-  for (const key of ['copycom', 'sida', 'sade', 'sana', 'hub']) {
-    const s = CAPI_CONFIG.SITES[key];
-    if (!s?.url || /COLOQUE-AQUI/.test(s.url)) continue;
-    try {
-      const t = new URL(s.url);
-      if (t.hostname !== u.hostname) continue;
-      if (key === 'copycom' || key === 'sida') { if (u.pathname.startsWith(t.pathname.replace(/\/$/, ''))) return key; continue; }
-      if (key === 'hub' && /^\/(copycom|sida)(\/|$)/.test(u.pathname)) continue;
-      return key;
-    } catch (_) {}
-  }
-  return null;
-}
-
-async function listSystemTabs() {
-  const tabs = await chrome.tabs.query({});
-  return tabs
-    .map((t) => ({ id: t.id, windowId: t.windowId, active: t.active, system: systemOfUrl(t.url), title: String(t.title || '').slice(0, 90), host: (() => { try { return new URL(t.url).hostname; } catch (_) { return ''; } })() }))
-    .filter((t) => t.system);
-}
-
-// Contexto enviado à IA em cada pergunta: só título/sistema das abas permitidas (nunca URL completa) + a página que o usuário mandou ler.
-async function capiGatherContext() {
-  let tabs = [];
-  try { tabs = (await listSystemTabs()).map(({ system, title, active }) => ({ sistema: system, titulo: title, ativa: active })); } catch (_) {}
-  const { capi_page_context: pc } = await chrome.storage.session.get('capi_page_context');
-  const pageContext = pc && Date.now() - pc.at < 10 * 60_000 ? `[${pc.title}]\n${pc.text}` : '';
-  return { tabs, pageContext };
-}
-
-async function readTabText(query) {
-  const all = await listSystemTabs();
-  const q = String(query || '').toLowerCase();
-  const tab =
-    (q && all.find((t) => t.system === q || t.title.toLowerCase().includes(q) || t.host.includes(q))) ||
-    all.find((t) => t.active) || null;
-  if (!tab) return { ok: false, error: 'Não achei essa aba entre os sistemas permitidos (COPHUB, SADE, SANA, COPYCOM, SIDA, Teams).' };
-  const [res] = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
-    func: () => (document.body?.innerText || '').replace(/\s{3,}/g, '\n\n').slice(0, 6000)
-  });
-  const text = String(res?.result || '').trim();
-  if (!text) return { ok: false, error: 'A aba não tem texto legível (ou ainda está carregando).' };
-  await chrome.storage.session.set({ capi_page_context: { at: Date.now(), title: tab.title, text } });
-  return { ok: true, note: `Li a aba “${tab.title}” (${text.length} caracteres). Pode perguntar sobre ela — fica disponível por 10 minutos.` };
-}
-
 const ACTIONS = {
-  async list_tabs() {
-    const tabs = await listSystemTabs();
-    if (!tabs.length) return { ok: true, note: 'Nenhuma aba dos sistemas permitidos está aberta.' };
-    return { ok: true, note: 'Abas abertas:\n' + tabs.map((t) => `• [${t.system}] ${t.title}${t.active ? ' (ativa)' : ''}`).join('\n') };
-  },
-
-  async read_tab({ tab }) {
-    return readTabText(tab);
-  },
-
-  async ask_support({ message }) {
-    const sup = CAPI_CONFIG.SUPPORT;
-    const st = await CapiGraph.status();
-    const act = (await listSystemTabs()).find((t) => t.active);
-    const text = `🦫 Pedido de suporte via Capi\n${String(message || '').slice(0, 1500)}${act ? `\n(Aba: ${act.system} — ${act.title})` : ''}`;
-    if (!sup.EMAIL) return { ok: false, error: 'E-mail do suporte não configurado (CAPI_CONFIG.SUPPORT.EMAIL em core.js).' };
-    if (st.connected) {
-      try {
-        await CapiGraph.sendTeamsMessage(sup.EMAIL, text);
-        return { ok: true, note: `✓ Mensagem enviada para ${sup.LABEL} no Teams, em seu nome.` };
-      } catch (err) {
-        // cai para o link do Teams com a mensagem já escrita (o usuário só aperta Enter)
-        await ACTIONS.open_site({ url: `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(sup.EMAIL)}&message=${encodeURIComponent(text)}` });
-        return { ok: true, note: `Não consegui enviar sozinho (${err.message}). Abri o chat com ${sup.LABEL} já com o texto — é só enviar.` };
-      }
-    }
-    await ACTIONS.open_site({ url: `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(sup.EMAIL)}&message=${encodeURIComponent(text)}` });
-    return { ok: true, note: `Abri o chat com ${sup.LABEL} já com o texto — é só enviar. (Conecte sua conta na aba “Conta” para eu enviar sozinho.)` };
-  },
-
-  async send_teams_message({ to, text }) {
-    if (!(await CapiGraph.status()).connected) return { ok: false, error: 'Conecte sua conta Microsoft na aba “Conta” para eu enviar mensagens no Teams.' };
-    await CapiGraph.sendTeamsMessage(to, text);
-    return { ok: true, note: `✓ Mensagem enviada para ${to} no Teams.` };
-  },
-
   async open_site({ site, url }) {
     const siteEntry = site ? CAPI_CONFIG.SITES[site] : null;
     const target = url || siteEntry?.url;
@@ -482,26 +379,9 @@ const ACTIONS = {
       };
     }
     if (!target || !isAllowedUrl(target)) return { ok: false, error: 'Site não permitido' };
-    const tabs = await chrome.tabs.query({});
     const targetUrl = new URL(target);
-
-    if (isTeamsUrl(target)) {
-      const prefs = await getTeamsPrefs();
-      const teamsTab = await findTeamsTab();
-      // Já existe Teams aberto no navegador? USA ELE (nunca abre outro).
-      if (teamsTab) {
-        const same = [...extractTeamsTokens(teamsTab.url)].some((x) => extractTeamsTokens(target).has(x));
-        await chrome.tabs.update(teamsTab.id, same ? { active: true } : { active: true, url: target });
-        await chrome.windows.update(teamsTab.windowId, { focused: true });
-        return { ok: true, reused: true };
-      }
-      // Usuário prefere o app desktop: abre pelo protocolo msteams: (o navegador pergunta uma vez).
-      if (prefs.preferDesktop) {
-        await chrome.tabs.create({ url: toDesktopTeamsUrl(target) });
-        return { ok: true, desktop: true };
-      }
-    }
-
+    if (CAPI_TEAMS_HOSTS.includes(targetUrl.hostname)) return capiTeamsTab({ url: target, navigate: true });
+    const tabs = await chrome.tabs.query({});
     // Casa por domínio apenas (não por caminho): o Teams, por exemplo, reescreve a URL da
     // aba sozinho depois de carregar (client-side routing), então exigir pathname idêntico
     // nunca batia e sempre abria uma aba nova. Uma aba do mesmo site já aberta conta como "a" aba.
@@ -538,14 +418,27 @@ const ACTIONS = {
     return { ok: await dispatchToTopFrame(tab.id, { type: 'OPEN_QUICK_ACTION' }) };
   },
 
+  async toggle_bolinha() {
+    await alternarBolinha();
+    return { ok: true };
+  },
+
   async open_bind_panel() {
+    await triggerAutoBindOnAllTabs(); // vincula antes de mostrar
     const tab = await getActiveTab();
     if (!tab?.id) return { ok: false, error: 'Sem aba ativa' };
     return { ok: await dispatchToTopFrame(tab.id, { type: 'OPEN_BIND_PANEL' }) };
   },
 
-  async search_sida({ query }) {
-    return queryHubPage('sida', 'SIDA_SEARCH', { query }, { keepBackground: true });
+  async search_SANA({ query }) {
+    return queryHubPage('sana', 'SANA_SEARCH', { query }, { keepBackground: true });
+  },
+
+  // A própria Capi redigiu uma descrição de ocorrência (ver regras no prompt) e o operador
+  // pediu para colar: junta com os campos normais do SADE, igual aos outros 3 botões.
+  async colar_texto_capi({ texto }) {
+    if (!texto || !String(texto).trim()) return { ok: false, error: 'Sem texto para colar.' };
+    return irParaSade('capi', null, String(texto));
   },
 
   async search_copycom({ query }) {
@@ -558,8 +451,10 @@ const ACTIONS = {
 
   async check_update() {
     const result = await smartUpdate();
-    // Instalação fora da loja não se atualiza sozinha: abre a tela que baixa do GitHub e grava na pasta (1 clique).
-    if (!result.updating && result.updateAvailable) await openUpdatePage();
+    // Instalação via GitHub/modo dev não se atualiza sozinha: leva o usuário até a release.
+    if (!result.updating && result.updateAvailable && result.releaseUrl) {
+      chrome.tabs.create({ url: result.releaseUrl });
+    }
     return result;
   }
 };
@@ -582,20 +477,20 @@ async function checkForUpdateInBackground() {
   const result = await smartUpdate();
   // Se já atualizou sozinha via loja (updateViaStore), não precisa avisar nada.
   if (result?.updating) return;
-  if (!result?.updateAvailable) { await chrome.storage.local.remove('capi_update_info'); return; }
-  await chrome.storage.local.set({ capi_update_info: { latest: result.latestVersion, at: Date.now() } });
+  if (!result?.updateAvailable) return;
 
   const { [LAST_UPDATE_NOTIFIED_KEY]: lastNotified } = await chrome.storage.local.get(
     LAST_UPDATE_NOTIFIED_KEY
   );
   if (lastNotified === result.latestVersion) return; // já avisamos dessa versão
 
-  await chrome.storage.local.set({ [LAST_UPDATE_NOTIFIED_KEY]: result.latestVersion, capi_update_info: { latest: result.latestVersion, at: Date.now() } });
+  await chrome.storage.local.set({ [LAST_UPDATE_NOTIFIED_KEY]: result.latestVersion });
+  await chrome.storage.local.set({ capi_new_version: result.latestVersion });
   await chrome.notifications.create(`capi-update:${result.latestVersion}`, {
     type: 'basic',
     iconUrl: 'icons/icon-128.png',
     title: '🦫 Nova versão do Capi disponível!',
-    message: `v${result.latestVersion} já está pronta. Clique aqui para atualizar (1 clique).`
+    message: `v${result.latestVersion} já está pronta. Clique aqui para baixar.`
   });
 }
 
@@ -613,7 +508,7 @@ async function handleTeamsNews(item) {
   const { capi_inbox = [] } = await chrome.storage.local.get('capi_inbox');
   if (capi_inbox.some((n) => n.id === item.id)) return { ok: true, duplicate: true };
 
-  const targetUrl = matched.url || item.channelUrl || CAPI_CONFIG.TEAMS_NEWS.URL;
+  const targetUrl = matched.url || CAPI_CONFIG.TEAMS_NEWS.URL;
   const entry = {
     id: item.id,
     sourceId: matched.id,
@@ -638,20 +533,34 @@ async function handleTeamsNews(item) {
   return { ok: true };
 }
 
-let ensuringTeamsTab = null;
-function ensureTeamsNewsTab() {
-  // Trava: onInstalled + onStartup (ou reinstalação) disparando juntos nunca criam duas abas.
-  if (ensuringTeamsTab) return ensuringTeamsTab;
-  ensuringTeamsTab = (async () => {
-    const cfg = CAPI_CONFIG.TEAMS_NEWS;
-    if (!cfg?.AUTO_OPEN || !cfg.URL) return;
-    const prefs = await getTeamsPrefs();
-    if (!prefs.autoOpen || prefs.preferDesktop) return;   // usuário desligou, ou usa o app desktop
-    if (await findTeamsTab()) return;                      // já tem Teams aberto (qualquer aba): USA ELA
-    await chrome.tabs.create({ url: cfg.URL, active: false, pinned: true });
-  })().finally(() => { ensuringTeamsTab = null; });
-  return ensuringTeamsTab;
+async function ensureTeamsNewsTab() {
+  const cfg = CAPI_CONFIG.TEAMS_NEWS;
+  if (!cfg?.AUTO_OPEN || !cfg.URL) return;
+  await capiTeamsTab({ url: cfg.URL, activate: false });
 }
+
+// Após reinstalar, as abas do Teams já abertas precisam receber o monitor de novo.
+async function religarTeams() {
+  for (const tab of await chrome.tabs.query({})) {
+    if (!capiIsTeams(capiTabUrl(tab))) continue;
+    await ensureContentScriptReady(tab.id);
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['teams-news.js'] }).catch(() => {});
+  }
+}
+
+// Aviso de versão nova para o balão + ícone da data.
+async function aoIniciar() {
+  const { capi_new_version: v } = await chrome.storage.local.get('capi_new_version');
+  if (v && compareVersions(v, chrome.runtime.getManifest().version) <= 0) await chrome.storage.local.remove('capi_new_version');
+  await capiAtualizarIcone().catch((e) => console.warn('[Capi] ícone:', e));
+  await capiBuscarFalas().catch(() => {});
+  chrome.alarms.create('capi-icone', { periodInMinutes: 60 });
+}
+
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === 'capi-icone') capiAtualizarIcone().catch(() => {});
+  if (a.name === 'capi-icone') capiBuscarFalas().catch(() => {});
+});
 
 chrome.notifications.onClicked.addListener((id) => {
   if (id.startsWith('teams:')) {
@@ -666,59 +575,13 @@ chrome.notifications.onClicked.addListener((id) => {
     ACTIONS.open_site({ url: targetUrl });
     return;
   }
-  if (id.startsWith('capi-aviso:')) {
-    chrome.windows.getCurrent((w) => w?.id && chrome.sidePanel.open({ windowId: w.id }).catch(() => {}));
-    return;
+  if (id.startsWith('capi-update:')) {
+    chrome.tabs.create({ url: GITHUB_RELEASES_URL });
   }
-  if (id.startsWith('capi-update:')) openUpdatePage();
 });
-
-/* ------------------------------------------------------------------ */
-/* Avisos para todos os operadores (api/capi-avisos) + regras           */
-/* ------------------------------------------------------------------ */
-
-async function hubFetch(path, init = {}) {
-  const token = await CapiGraph.getAccessToken();
-  if (!token) throw new Error('Conecte sua conta Microsoft na aba “Conta”.');
-  const r = await fetch(`${CAPI_CONFIG.HUB_URL}${path}`, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(init.headers || {}) }
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(r.status === 403 ? 'Sem permissão para isso.' : j.detail || j.error || `HTTP ${r.status}`);
-  return j;
-}
-
-async function pollAvisos({ notify = true } = {}) {
-  if (!(await CapiGraph.status()).connected) return { ok: false, error: 'offline' };
-  const { capi_avisos = [], capi_avisos_seen = 0 } = await chrome.storage.local.get(['capi_avisos', 'capi_avisos_seen']);
-  const j = await hubFetch(`/api/capi-avisos?since=${capi_avisos_seen}`);
-  const novos = (j.avisos || []).filter((a) => a.id > capi_avisos_seen).sort((a, b) => a.id - b.id);
-  await chrome.storage.local.set({ capi_me: j.me });
-  if (!novos.length) return { ok: true, me: j.me, novos: 0 };
-  const maxId = Math.max(...novos.map((a) => a.id));
-  const next = [...novos.reverse(), ...capi_avisos].slice(0, 50);
-  // 1ª sincronização (instalação nova): só carrega o histórico, sem encher o usuário de notificações antigas.
-  const primeira = capi_avisos_seen === 0;
-  await chrome.storage.local.set({ capi_avisos: next, capi_avisos_seen: maxId, ...(primeira ? { capi_avisos_read: maxId } : {}) });
-  if (notify && !primeira) {
-    for (const a of novos.slice(0, 3)) {
-      await chrome.notifications.create(`capi-aviso:${a.id}`, {
-        type: 'basic',
-        iconUrl: 'icons/icon-128.png',
-        title: a.tipo === 'alinhamento' ? '🦫 Novo alinhamento' : `🦫 Aviso${a.autor_nome ? ' — ' + a.autor_nome : ''}`,
-        message: String(a.texto).slice(0, 300),
-        requireInteraction: a.tipo !== 'alinhamento'
-      });
-    }
-  }
-  await syncImportantBadge();
-  return { ok: true, me: j.me, novos: novos.length };
-}
 
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'capi-update-check') checkForUpdateInBackground();
-  if (a.name === 'capi-avisos') pollAvisos().catch(() => {});
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -731,6 +594,29 @@ chrome.storage.onChanged.addListener((changes, area) => {
 /* Ciclo de vida                                                       */
 /* ------------------------------------------------------------------ */
 
+// Mostrar/ocultar a bolinha: clique direito no ícone da extensão.
+// A indicação (bolinha) tem 3 modos possíveis em capi_prefs.bolinha: 'sempre' | 'policia' | 'nunca'.
+// O menu do botão direito é só um atalho rápido: alterna entre "sempre" e "nunca".
+async function alternarBolinha() {
+  const { capi_prefs } = await chrome.storage.local.get('capi_prefs');
+  const atual = capi_prefs?.bolinha || 'sempre';
+  await chrome.storage.local.set({ capi_prefs: { ...capi_prefs, bolinha: atual === 'nunca' ? 'sempre' : 'nunca' } });
+}
+async function abrirPainelVinculosNaAba() {
+  const tab = await getActiveTab();
+  if (tab?.id) dispatchToTopFrame(tab.id, { type: 'OPEN_BIND_PANEL' });
+}
+chrome.contextMenus.onClicked.addListener((info) => {
+  if (info.menuItemId === 'capi-bolinha') alternarBolinha();
+  if (info.menuItemId === 'capi-abrir-chat') abrirOuFecharChat();
+  if (info.menuItemId === 'capi-painel-vinculos') abrirPainelVinculosNaAba();
+});
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({ id: 'capi-abrir-chat', title: 'Abrir o chat do Capi', contexts: ['action'] }, () => void chrome.runtime.lastError);
+  chrome.contextMenus.create({ id: 'capi-painel-vinculos', title: 'Painel de vínculos (SADE)', contexts: ['action'] }, () => void chrome.runtime.lastError);
+  chrome.contextMenus.create({ id: 'capi-bolinha', title: 'Mostrar/ocultar a indicação (bolinha)', contexts: ['action'] }, () => void chrome.runtime.lastError);
+});
+
 chrome.runtime.onInstalled.addListener(async (details) => {
   const data = await chrome.storage.local.get(['copycom_output_selector_v1', 'c2s_separator']);
   const updates = {};
@@ -742,14 +628,12 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   await syncImportantBadge();
   ensureTeamsNewsTab();
 
-  chrome.alarms.create('capi-update-check', { periodInMinutes: 180 }); // a cada 3h
-  chrome.alarms.create('capi-avisos', { periodInMinutes: 1 });
-  createContextMenus();
+  chrome.alarms.create('capi-update-check', { periodInMinutes: 360 }); // a cada 6h
+  await aoIniciar();
+  await religarTeams();
   await triggerAutoBindOnAllTabs();
-  checkForUpdateInBackground();
 
   if (details.reason === 'update') {
-    chrome.storage.local.remove('capi_update_info');
     chrome.notifications.create({
       type: 'basic',
       iconUrl: 'icons/icon-128.png',
@@ -760,113 +644,51 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  await aoIniciar();
   await ensureDefaultImportantSource();
   await syncImportantBadge();
   ensureTeamsNewsTab();
-  chrome.alarms.create('capi-update-check', { periodInMinutes: 180 });
-  chrome.alarms.create('capi-avisos', { periodInMinutes: 1 });
-  pollAvisos().catch(() => {});
+  chrome.alarms.create('capi-update-check', { periodInMinutes: 360 });
   triggerAutoBindOnAllTabs();
   checkForUpdateInBackground();
 });
 
-// Atalho nativo registrado no navegador (preserva gesto do usuário para abrir/fechar o Side Panel)
-chrome.commands.onCommand.addListener((cmd) => {
-  if (cmd !== 'open-assistant') return;
+// Abre o chat (painel lateral) se estiver fechado, ou fecha se já estiver aberto.
+// Usado pelo atalho de teclado, pelo menu do botão direito e pela bolinha flutuante.
+async function abrirOuFecharChat() {
   const openWindows = [...sidePanelPorts.entries()].filter(([, set]) => set.size > 0);
   if (openWindows.length > 0) {
     for (const [winId] of openWindows) closeNativeSidePanel(winId);
     return;
   }
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    const winId = tabs?.[0]?.windowId;
-    if (typeof winId === 'number') {
-      chrome.sidePanel.open({ windowId: winId }).catch(() => {});
-    }
-  });
+  const tab = await getActiveTab();
+  if (typeof tab?.windowId === 'number') chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+}
+
+// Atalho nativo registrado no navegador (preserva gesto do usuário para abrir/fechar o Side Panel)
+chrome.commands.onCommand.addListener((cmd) => {
+  if (cmd === 'open-assistant') abrirOuFecharChat();
 });
 
-/* ------------------------------------------------------------------ */
-/* Clique no ícone da extensão                                          */
-/*   1 clique  -> painel "Colar no SADE" / "Colar SADE + Copycom"        */
-/*   2 cliques -> abre o Capi (chat no painel lateral)                  */
-/*   botão direito -> menu: Vincular campos, colar, Capi, atualizar     */
-/* ------------------------------------------------------------------ */
-
-// Abre o Capi. Precisa rodar SEM await antes (o Chrome exige o "gesto" do clique para abrir o painel lateral).
-function openCapiFromGesture(tab) {
-  const tabId = tab?.id;
-  const winId = tab?.windowId;
-  if (closeNativeSidePanel(winId)) return; // já estava aberto: o 2º duplo-clique fecha (alterna)
-  chrome.sidePanel.open({ windowId: winId }).catch(() => {
-    // sem gesto/sem suporte: abre o chat flutuante dentro da própria página
-    if (tabId) dispatchToTopFrame(tabId, { type: 'OPEN_CHAT_DRAWER' });
-  });
-}
+// Um clique no ícone abre os 3 botões de colar. Dois cliques seguidos abrem o CHAT (o painel
+// de vínculos/debug só abre pelos botões "Painéis" do chat ou pelo menu do botão direito).
+let capiUltimoCliqueIcone = 0;
+let capiTimerCliqueIcone = null;
+const CAPI_JANELA_DUPLO_CLIQUE_MS = 380;
 
 chrome.action.onClicked.addListener((tab) => {
-  if (!tab?.id) return;
-  const tabId = tab.id;
-  ensureContentScriptReady(tabId);
-
-  const now = Date.now();
-  const prev = lastClickByTab.get(tabId) || 0;
-  lastClickByTab.set(tabId, now);
-
-  if (now - prev <= DOUBLE_CLICK_MS) {
-    const t = pendingClickTimers.get(tabId);
-    if (t) {
-      clearTimeout(t);
-      pendingClickTimers.delete(tabId);
-    }
-    lastClickByTab.set(tabId, 0);
-    openCapiFromGesture(tab);
-    return;
-  }
-
-  const prevTimer = pendingClickTimers.get(tabId);
-  if (prevTimer) clearTimeout(prevTimer);
-  pendingClickTimers.set(
-    tabId,
-    setTimeout(() => {
-      pendingClickTimers.delete(tabId);
-      dispatchToTopFrame(tabId, { type: 'OPEN_QUICK_ACTION' });
-    }, DOUBLE_CLICK_MS)
-  );
-});
-
-const MENU_ITEMS = [
-  { id: 'capi-bind', title: '🔗 Vincular campos (SADE)…' },
-  { id: 'capi-paste-cp', title: '📋 Colar SADE + Copycom' },
-  { id: 'capi-paste-sade', title: '📋 Colar só SADE' },
-  { id: 'capi-chat', title: '🦫 Abrir o Capi (chat)' },
-  { id: 'capi-update', title: '🔄 Verificar atualização' }
-];
-
-function createContextMenus() {
-  chrome.contextMenus.removeAll(() => {
-    for (const it of MENU_ITEMS) chrome.contextMenus.create({ ...it, contexts: ['action'] });
-  });
-}
-
-chrome.contextMenus.onClicked.addListener((info, tab) => {
-  const tabId = tab?.id;
-  switch (info.menuItemId) {
-    case 'capi-chat':
-      openCapiFromGesture(tab);          // clique de menu também conta como gesto
-      break;
-    case 'capi-update':
-      ACTIONS.check_update();
-      break;
-    case 'capi-bind':
-      if (tabId) dispatchToTopFrame(tabId, { type: 'OPEN_BIND_PANEL' });
-      break;
-    case 'capi-paste-cp':
-      if (tabId) dispatchToTopFrame(tabId, { type: 'RUN_PASTE', withCopycom: true });
-      break;
-    case 'capi-paste-sade':
-      if (tabId) dispatchToTopFrame(tabId, { type: 'RUN_PASTE', withCopycom: false });
-      break;
+  const agora = Date.now();
+  if (agora - capiUltimoCliqueIcone < CAPI_JANELA_DUPLO_CLIQUE_MS) {
+    clearTimeout(capiTimerCliqueIcone);
+    capiUltimoCliqueIcone = 0;
+    abrirOuFecharChat();
+  } else {
+    capiUltimoCliqueIcone = agora;
+    clearTimeout(capiTimerCliqueIcone);
+    capiTimerCliqueIcone = setTimeout(() => {
+      capiUltimoCliqueIcone = 0;
+      dispatchToTopFrame(tab.id, { type: 'OPEN_QUICK_ACTION' });
+    }, CAPI_JANELA_DUPLO_CLIQUE_MS);
   }
 });
 
@@ -901,6 +723,31 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'CAPI_UPDATE_NOW':
       smartUpdate().then(sendResponse);
       return true;
+    case 'OPEN_TEAMS': // só foca a aba, sem recarregar o Teams
+      capiTeamsTab({ url: CAPI_CONFIG.TEAMS_NEWS.URL }).then(sendResponse, () => sendResponse({ ok: false }));
+      return true;
+    case 'TOGGLE_BOLINHA':
+      alternarBolinha();
+      return false;
+    case 'SADE_HERE':
+      if (sender.tab) chrome.storage.session.set({ capi_sade_tab: sender.tab.id });
+      return false;
+    case 'FOCUS_SADE':
+      irParaSade(msg.fonte, sender.tab?.id, msg.texto).then(sendResponse, () => sendResponse({ ok: false }));
+      return true;
+    // O content script do site (CopHub/SADE) pediu o painel: usado pelos botões "Painéis" do chat.
+    case 'OPEN_PANEL_FROM_WEB':
+      getActiveTab().then(async (tab) => {
+        if (!tab?.id) return sendResponse({ ok: false, error: 'Nenhuma aba para abrir o painel.' });
+        const type = msg.mode === 'bind' ? 'OPEN_BIND_PANEL' : 'OPEN_QUICK_ACTION';
+        sendResponse({ ok: await dispatchToTopFrame(tab.id, { type }) });
+      });
+      return true;
+    case 'SAVE_COPOMPLUS_TEXT': {
+      const payload = { text: String(msg.text || '').trim(), updatedAt: Date.now() };
+      chrome.storage.local.set({ copomplusPayload: payload }, () => sendResponse({ ok: true, payload }));
+      return true;
+    }
     case 'CAPI_TEAMS_NEWS':
       handleTeamsNews(msg.item || {}).then(sendResponse);
       return true;
@@ -912,46 +759,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         )
         .then(() => syncImportantBadge())
         .then(() => sendResponse({ ok: true }));
-      return true;
-    case 'CAPI_GRAPH_STATUS':
-      CapiGraph.status().then(sendResponse);
-      return true;
-    case 'CAPI_GRAPH_LOGIN':
-      CapiGraph.login(msg.withSend ? `${CAPI_CONFIG.GRAPH.LOGIN_SCOPES} ${CAPI_CONFIG.GRAPH.SEND_SCOPES}` : CAPI_CONFIG.GRAPH.LOGIN_SCOPES)
-        .then(() => { pollAvisos({ notify: false }).catch(() => {}); return CapiGraph.status(); })
-        .then(sendResponse)
-        .catch((err) => sendResponse({ error: err.message }));
-      return true;
-    case 'CAPI_GRAPH_LOGOUT':
-      CapiGraph.logout().then(() => sendResponse({ ok: true }));
-      return true;
-    case 'CAPI_AVISOS_POLL':
-      pollAvisos({ notify: false }).then(sendResponse).catch((err) => sendResponse({ ok: false, error: err.message }));
-      return true;
-    case 'CAPI_AVISOS_READ':
-      chrome.storage.local.get('capi_avisos_seen').then(({ capi_avisos_seen = 0 }) =>
-        chrome.storage.local.set({ capi_avisos_read: capi_avisos_seen })).then(() => syncImportantBadge()).then(() => sendResponse({ ok: true }));
-      return true;
-    case 'CAPI_AVISO_SEND':
-      hubFetch('/api/capi-avisos', { method: 'POST', body: JSON.stringify({ texto: msg.texto }) })
-        .then((j) => sendResponse({ ok: true, aviso: j.aviso }))
-        .catch((err) => sendResponse({ ok: false, error: err.message }));
-      return true;
-    case 'CAPI_AVISO_DELETE':
-      hubFetch(`/api/capi-avisos?id=${Number(msg.id)}`, { method: 'DELETE' })
-        .then(() => sendResponse({ ok: true }))
-        .catch((err) => sendResponse({ ok: false, error: err.message }));
-      return true;
-    case 'CAPI_REGRAS_LIST':
-      hubFetch('/api/capi-regras').then((j) => sendResponse({ ok: true, ...j })).catch((err) => sendResponse({ ok: false, error: err.message }));
-      return true;
-    case 'CAPI_REGRA_SAVE':
-      hubFetch('/api/capi-regras', { method: 'POST', body: JSON.stringify(msg.regra) })
-        .then((j) => sendResponse({ ok: true, ...j })).catch((err) => sendResponse({ ok: false, error: err.message }));
-      return true;
-    case 'CAPI_REGRA_DELETE':
-      hubFetch(`/api/capi-regras?id=${Number(msg.id)}`, { method: 'DELETE' })
-        .then(() => sendResponse({ ok: true })).catch((err) => sendResponse({ ok: false, error: err.message }));
       return true;
     case 'CAPI_ASK_AI':
       CapiGemini.askGemini(msg.messages || [])
@@ -981,22 +788,12 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
       return;
     case 'CHECK_UPDATE':
     case 'UPDATE_NOW':
-      smartUpdate().then(async (r) => {
-        if (msg.type === 'UPDATE_NOW' && r.updateAvailable && !r.updating) await openUpdatePage();
-        sendResponse(r);
-      });
+      smartUpdate().then(sendResponse);
       return true;
     case 'SYNC_COPYCOM_NOW': {
       const payload = { text: String(msg.text || '').trim(), updatedAt: Date.now() };
       chrome.storage.local.set({ copycomPayload: payload }, () => sendResponse({ ok: true, payload }));
       return true;
     }
-    case 'OPEN_PANEL_FROM_WEB':
-      getActiveTab().then(async (tab) => {
-        if (!tab?.id) return sendResponse({ ok: false });
-        const type = msg.mode === 'bind' ? 'OPEN_BIND_PANEL' : 'OPEN_QUICK_ACTION';
-        sendResponse({ ok: await dispatchToTopFrame(tab.id, { type }) });
-      });
-      return true;
   }
 });
