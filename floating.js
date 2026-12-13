@@ -21,8 +21,8 @@
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
     button{all:initial;cursor:pointer;position:fixed;left:14px;bottom:14px;z-index:2147483646}
-    img{width:48px;height:48px;border-radius:50%;object-fit:cover;box-shadow:0 4px 14px #0006;display:block;pointer-events:none;-webkit-user-drag:none;user-select:none}
-    #b{position:fixed;left:14px;bottom:72px;z-index:2147483646;max-width:240px;background:#fff;color:#0f172a;border:2px solid #3d5a80;border-radius:14px 14px 14px 2px;padding:10px 12px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 6px 20px #0004;cursor:pointer}
+    img{width:54px;height:54px;border-radius:50%;object-fit:contain;background:#fff;box-shadow:0 4px 14px #0006;display:block;pointer-events:none;-webkit-user-drag:none;user-select:none}
+    #b{position:fixed;left:14px;bottom:78px;z-index:2147483646;max-width:240px;background:#fff;color:#0f172a;border:2px solid #3d5a80;border-radius:14px 14px 14px 2px;padding:10px 12px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 6px 20px #0004;cursor:pointer}
     #b[hidden]{display:none}
   </style><div id="b" role="status" hidden></div><button title="Falar com o Capi" aria-label="Falar com o Capi"><img alt=""></button>`;
   const balao = root.getElementById('b');

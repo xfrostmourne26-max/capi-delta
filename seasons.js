@@ -14,18 +14,16 @@ function capiTema(hoje = new Date()) {
   const md = (hoje.getMonth() + 1) * 100 + hoje.getDate();
   const dias = Math.round((new Date(y, hoje.getMonth(), hoje.getDate()) - capiPascoa(y)) / 864e5);
 
-  // Datas com ícones dedicados
-  if (md >= 1227 || md <= 102) return { icone: 'capi-virada', emoji: '' };      // Ano Novo (27/12 a 02/01)
-  if (md >= 1201 && md <= 1226) return { icone: 'capi-natal', emoji: '' };      // Natal (01/12 a 26/12)
-  if (dias >= -50 && dias <= -46) return { icone: 'capi-carnaval', emoji: '' }; // Carnaval (sáb. a quarta de cinzas)
-  if (dias >= -7 && dias <= 0) return { icone: 'capi-pascoa', emoji: '' };      // Páscoa (semana santa até domingo)
-  if (md >= 601 && md <= 630) return { icone: 'capi-junina', emoji: '' };       // Festa Junina (junho inteiro)
-  if (md === 1031) return { icone: 'capi-halloween', emoji: '' };               // Halloween (31/10)
+  if (md >= 1227 || md <= 102) return { icone: 'capi-virada', emoji: '' };      // Ano Novo
+  if (md >= 1201 && md <= 1226) return { icone: 'capi-natal', emoji: '' };      // Natal
+  if (dias >= -50 && dias <= -46) return { icone: 'capi-carnaval', emoji: '' }; // Carnaval
+  if (dias >= -7 && dias <= 0) return { icone: 'capi-pascoa', emoji: '' };      // Páscoa
+  if (md >= 601 && md <= 630) return { icone: 'capi-junina', emoji: '' };       // Festa Junina
+  if (md === 1031) return { icone: 'capi-halloween', emoji: '' };               // Halloween
 
-  // Datas extras sem ícone próprio (usa capi-icon-default + emoji)
-  if (md >= 905 && md <= 907) return { icone: CAPI_ICONE_PADRAO, emoji: '🇧🇷' }; // Independência
-  if (md >= 1001 && md <= 1030) return { icone: CAPI_ICONE_PADRAO, emoji: '🎀' }; // Outubro Rosa
-  if (md >= 1101 && md <= 1130) return { icone: CAPI_ICONE_PADRAO, emoji: '💙' }; // Novembro Azul
+  if (md >= 905 && md <= 907) return { icone: CAPI_ICONE_PADRAO, emoji: '🇧🇷' };
+  if (md >= 1001 && md <= 1030) return { icone: CAPI_ICONE_PADRAO, emoji: '🎀' };
+  if (md >= 1101 && md <= 1130) return { icone: CAPI_ICONE_PADRAO, emoji: '💙' };
 
   return { icone: CAPI_ICONE_PADRAO, emoji: '' };
 }
@@ -35,53 +33,72 @@ function capiIconeArquivo(nome, tamanho) {
   return `icons/${nome}-${tamanho}.png`;
 }
 
-function capiIconePaths(nome) {
-  return {
-    16: capiIconeArquivo(nome, 16),
-    32: capiIconeArquivo(nome, 32),
-    48: capiIconeArquivo(nome, 48),
-    128: capiIconeArquivo(nome, 128)
-  };
-}
-
 function capiIconeAtual(tamanho = 128, hoje = new Date()) {
   const { icone } = capiTema(hoje);
   return capiIconeArquivo(icone, tamanho);
 }
 
-async function capiAtualizarIcone(hoje = new Date()) {
+async function carregarBitmapComFallback(icone, tamanhoPreferido = 32) {
+  const candidatos = [
+    capiIconeArquivo(icone, tamanhoPreferido),
+    capiIconeArquivo(icone, 128),
+    capiIconeArquivo(icone, 48),
+    capiIconeArquivo(icone, 'svg'),
+    capiIconeArquivo(CAPI_ICONE_PADRAO, tamanhoPreferido),
+    capiIconeArquivo(CAPI_ICONE_PADRAO, 128)
+  ];
+
+  for (const caminho of candidatos) {
+    try {
+      const resp = await fetch(chrome.runtime.getURL(caminho));
+      if (!resp.ok) continue;
+      const blob = await resp.blob();
+      const bmp = await createImageBitmap(blob);
+      return { bmp, caminho };
+    } catch (_) {}
+  }
+  throw new Error(`Nenhum ícone encontrado para ${icone}`);
+}
+
+async function capiAtualizarIcone(hoje = new Date(), zoom = 1.2) {
   const { icone, emoji } = capiTema(hoje);
+  const { bmp } = await carregarBitmapComFallback(icone, 32);
 
-  if (!emoji) {
-    await chrome.action.setIcon({ path: capiIconePaths(icone) });
-    await chrome.storage.local.set({
-      capi_icon: capiIconeArquivo(icone, 'svg'),
-      capi_icon_png: capiIconeArquivo(icone, 128)
-    });
-    return { icone, emoji };
-  }
-
-  // Fallback com emoji apenas para datas sem arte dedicada
-  const baseUrl = chrome.runtime.getURL(capiIconeArquivo(icone, 128));
-  const base = await createImageBitmap(await (await fetch(baseUrl)).blob());
-  const canvas = new OffscreenCanvas(128, 128);
+  // Usa 32x32 direto na barra (ou 128x128 quando houver emoji de data extra)
+  const size = emoji ? 128 : 32;
+  const canvas = new OffscreenCanvas(size, size);
   const g = canvas.getContext('2d');
-  g.drawImage(base, 0, 0, 128, 128);
-  g.font = '58px sans-serif';
-  g.fillText(emoji, 66, 58);
+  g.clearRect(0, 0, size, size);
 
-  await chrome.action.setIcon({ imageData: g.getImageData(0, 0, 128, 128) });
+  // Aplica zoom centralizado para reduzir margens transparentes e preencher mais o ícone
+  const drawSize = size * zoom;
+  const offset = (size - drawSize) / 2;
+  g.drawImage(bmp, offset, offset, drawSize, drawSize);
 
-  const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  if (emoji) {
+    g.font = '58px sans-serif';
+    g.fillText(emoji, 66, 58);
   }
-  const dataUrl = `data:image/png;base64,${btoa(bin)}`;
+
+  const imageData = g.getImageData(0, 0, size, size);
+  await chrome.action.setIcon({ imageData: { [size]: imageData } });
+  // Obs.: se der erro em alguma versão do Chrome com chave dinâmica, use:
+  // await chrome.action.setIcon({ imageData });
+
+  let iconParaUi = capiIconeArquivo(icone, 'svg');
+  if (emoji) {
+    const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    iconParaUi = `data:image/png;base64,${btoa(bin)}`;
+  }
 
   await chrome.storage.local.set({
-    capi_icon: dataUrl,
+    capi_icon: iconParaUi,
     capi_icon_png: capiIconeArquivo(icone, 128)
   });
-  return { icone, emoji };
+
+  return { icone, emoji, iconParaUi };
 }
