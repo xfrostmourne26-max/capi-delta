@@ -21,12 +21,22 @@
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
     button{all:initial;cursor:pointer;position:fixed;left:14px;bottom:14px;z-index:2147483646}
-    img{width:48px;height:48px;border-radius:50%;box-shadow:0 4px 14px #0006;display:block;pointer-events:none;-webkit-user-drag:none;user-select:none}
+    img{width:48px;height:48px;border-radius:50%;object-fit:cover;box-shadow:0 4px 14px #0006;display:block;pointer-events:none;-webkit-user-drag:none;user-select:none}
     #b{position:fixed;left:14px;bottom:72px;z-index:2147483646;max-width:240px;background:#fff;color:#0f172a;border:2px solid #3d5a80;border-radius:14px 14px 14px 2px;padding:10px 12px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 6px 20px #0004;cursor:pointer}
     #b[hidden]{display:none}
   </style><div id="b" role="status" hidden></div><button title="Falar com o Capi" aria-label="Falar com o Capi"><img alt=""></button>`;
   const balao = root.getElementById('b');
   const img = root.querySelector('img');
+
+  const resolverIcone = (val) => {
+    const src = val || 'icons/capi-icon-default.svg';
+    return /^(data:|https?:|chrome-extension:)/i.test(src) ? src : chrome.runtime.getURL(src);
+  };
+  img.onerror = () => {
+    const fallback = chrome.runtime.getURL('icons/capi-icon-default-128.png');
+    if (img.src !== fallback) img.src = fallback;
+  };
+
   let timer;
   let prefsAtual = {};
   const falar = (t) => {
@@ -93,7 +103,7 @@
   };
   chrome.storage.local.get(['capi_inbox', 'capi_icon', 'capi_new_version', 'capi_pos', 'capi_falas', 'capi_prefs'], (d) => {
     prefsAtual = d.capi_prefs || {};
-    img.src = d.capi_icon || '';
+    img.src = resolverIcone(d.capi_icon);
     host.style.display = bolinhaPermitida(prefsAtual) ? '' : 'none';
     document.documentElement.appendChild(host);
     if (d.capi_new_version) falar(FALAS.update(d.capi_new_version));
@@ -106,7 +116,7 @@
       prefsAtual = c.capi_prefs.newValue || {};
       host.style.display = bolinhaPermitida(prefsAtual) ? '' : 'none';
     }
-    if (c.capi_icon) img.src = c.capi_icon.newValue;
+    if (c.capi_icon) img.src = resolverIcone(c.capi_icon.newValue);
     if (document.visibilityState !== 'visible') return;
     if (c.capi_inbox && (c.capi_inbox.newValue?.length || 0) && c.capi_inbox.newValue[0].id !== c.capi_inbox.oldValue?.[0]?.id) naoLidas(c.capi_inbox.newValue);
     if (c.capi_new_version?.newValue) falar(FALAS.update(c.capi_new_version.newValue));

@@ -9,6 +9,24 @@
   });
 })();
 
+/* Ícone comemorativo no cabeçalho do painel (sincronizado com seasons.js via capi_icon). */
+(function initSeasonalLogo() {
+  const logo = document.getElementById('capi-logo') || document.querySelector('header .brand img');
+  if (!logo) return;
+  const resolveIcon = (val) => {
+    const src = val || 'icons/capi-icon-default.svg';
+    return /^(data:|https?:|chrome-extension:)/i.test(src) ? src : chrome.runtime.getURL(src);
+  };
+  logo.addEventListener('error', () => {
+    const fallback = chrome.runtime.getURL('icons/capi-icon-default-128.png');
+    if (logo.src !== fallback) logo.src = fallback;
+  });
+  chrome.storage.local.get('capi_icon', ({ capi_icon }) => { logo.src = resolveIcon(capi_icon); });
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area === 'local' && ch.capi_icon) logo.src = resolveIcon(ch.capi_icon.newValue);
+  });
+})();
+
 const log = document.getElementById('log');
 const form = document.getElementById('f');
 const input = document.getElementById('q');
@@ -176,8 +194,6 @@ async function syncGeminiTab() {
   if (keyEl) keyEl.value = s.apiKey || '';
   if (modelEl) modelEl.value = s.model || 'gemini-3.5-flash-lite';
   if (urlEl) urlEl.value = s.serverUrl || CAPI_CONFIG.API_URL;
-
-
 }
 
 document.getElementById('gem-form')?.addEventListener('submit', async (e) => {
@@ -494,6 +510,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   await showInbox();
 })();
+
 // Liga/desliga os painéis flutuantes — funciona na última aba usada, não importa qual
 // janela está em foco agora (o background cuida disso sozinho).
 document.querySelectorAll('[data-painel]').forEach((b) => b.addEventListener('click', () => {

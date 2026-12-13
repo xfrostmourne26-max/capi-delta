@@ -318,11 +318,6 @@ function isAllowedUrl(url) {
   }
 }
 
-// A aba "ativa agora" não pode depender de qual JANELA tem foco do sistema operacional no
-// instante exato em que o chat/menu dispara uma ação — isso falhava sempre que o usuário
-// clicava num botão do painel lateral (o foco do SO, nesse momento, está no painel, não na
-// janela do site). Por isso rastreamos a última aba realmente usada, o tempo todo, e usamos
-// ela: funciona não importa qual janela ou site esteja em foco quando a ação é pedida.
 let capiUltimaAbaId = null;
 chrome.tabs.onActivated.addListener(({ tabId }) => { capiUltimaAbaId = tabId; });
 chrome.tabs.onRemoved.addListener((tabId) => { if (capiUltimaAbaId === tabId) capiUltimaAbaId = null; });
@@ -382,9 +377,6 @@ const ACTIONS = {
     const targetUrl = new URL(target);
     if (CAPI_TEAMS_HOSTS.includes(targetUrl.hostname)) return capiTeamsTab({ url: target, navigate: true });
     const tabs = await chrome.tabs.query({});
-    // Casa por domínio apenas (não por caminho): o Teams, por exemplo, reescreve a URL da
-    // aba sozinho depois de carregar (client-side routing), então exigir pathname idêntico
-    // nunca batia e sempre abria uma aba nova. Uma aba do mesmo site já aberta conta como "a" aba.
     const existing = tabs.find((t) => {
       try {
         return new URL(t.url).hostname === targetUrl.hostname;
@@ -393,7 +385,6 @@ const ACTIONS = {
       }
     });
     if (existing) {
-      // Navega a aba existente até o link certo (não só foca uma aba antiga/errada do mesmo site).
       await chrome.tabs.update(existing.id, { active: true, url: target });
       await chrome.windows.update(existing.windowId, { focused: true });
       return { ok: true, reused: true };
@@ -405,7 +396,7 @@ const ACTIONS = {
   async notify({ title, message }) {
     await chrome.notifications.create({
       type: 'basic',
-      iconUrl: 'icons/icon-128.png',
+      iconUrl: capiIconeAtual(128),
       title: String(title || 'Capi').slice(0, 80),
       message: String(message || '').slice(0, 300)
     });
@@ -434,8 +425,6 @@ const ACTIONS = {
     return queryHubPage('sana', 'SANA_SEARCH', { query }, { keepBackground: true });
   },
 
-  // A própria Capi redigiu uma descrição de ocorrência (ver regras no prompt) e o operador
-  // pediu para colar: junta com os campos normais do SADE, igual aos outros 3 botões.
   async colar_texto_capi({ texto }) {
     if (!texto || !String(texto).trim()) return { ok: false, error: 'Sem texto para colar.' };
     return irParaSade('capi', null, String(texto));
@@ -451,7 +440,6 @@ const ACTIONS = {
 
   async check_update() {
     const result = await smartUpdate();
-    // Instalação via GitHub/modo dev não se atualiza sozinha: leva o usuário até a release.
     if (!result.updating && result.updateAvailable && result.releaseUrl) {
       chrome.tabs.create({ url: result.releaseUrl });
     }
@@ -475,20 +463,19 @@ async function runAction(name, args) {
 
 async function checkForUpdateInBackground() {
   const result = await smartUpdate();
-  // Se já atualizou sozinha via loja (updateViaStore), não precisa avisar nada.
   if (result?.updating) return;
   if (!result?.updateAvailable) return;
 
   const { [LAST_UPDATE_NOTIFIED_KEY]: lastNotified } = await chrome.storage.local.get(
     LAST_UPDATE_NOTIFIED_KEY
   );
-  if (lastNotified === result.latestVersion) return; // já avisamos dessa versão
+  if (lastNotified === result.latestVersion) return;
 
   await chrome.storage.local.set({ [LAST_UPDATE_NOTIFIED_KEY]: result.latestVersion });
   await chrome.storage.local.set({ capi_new_version: result.latestVersion });
   await chrome.notifications.create(`capi-update:${result.latestVersion}`, {
     type: 'basic',
-    iconUrl: 'icons/icon-128.png',
+    iconUrl: capiIconeAtual(128),
     title: '🦫 Nova versão do Capi disponível!',
     message: `v${result.latestVersion} já está pronta. Clique aqui para baixar.`
   });
@@ -526,7 +513,7 @@ async function handleTeamsNews(item) {
 
   await chrome.notifications.create(`teams:${encodeURIComponent(targetUrl)}:${item.id}`.slice(0, 200), {
     type: 'basic',
-    iconUrl: 'icons/icon-128.png',
+    iconUrl: capiIconeAtual(128),
     title: `🦫 Importante (${matched.label})${entry.author ? ' — ' + entry.author : ''}`,
     message: entry.text || 'Nova mensagem importante no Teams.'
   });
@@ -558,8 +545,10 @@ async function aoIniciar() {
 }
 
 chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === 'capi-icone') capiAtualizarIcone().catch(() => {});
-  if (a.name === 'capi-icone') capiBuscarFalas().catch(() => {});
+  if (a.name === 'capi-icone') {
+    capiAtualizarIcone().catch(() => {});
+    capiBuscarFalas().catch(() => {});
+  }
 });
 
 chrome.notifications.onClicked.addListener((id) => {
@@ -594,9 +583,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
 /* Ciclo de vida                                                       */
 /* ------------------------------------------------------------------ */
 
-// Mostrar/ocultar a bolinha: clique direito no ícone da extensão.
-// A indicação (bolinha) tem 3 modos possíveis em capi_prefs.bolinha: 'sempre' | 'policia' | 'nunca'.
-// O menu do botão direito é só um atalho rápido: alterna entre "sempre" e "nunca".
 async function alternarBolinha() {
   const { capi_prefs } = await chrome.storage.local.get('capi_prefs');
   const atual = capi_prefs?.bolinha || 'sempre';
@@ -636,7 +622,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   if (details.reason === 'update') {
     chrome.notifications.create({
       type: 'basic',
-      iconUrl: 'icons/icon-128.png',
+      iconUrl: capiIconeAtual(128),
       title: '🦫 Capi atualizado',
       message: `Agora na versão ${chrome.runtime.getManifest().version}.`
     });
@@ -653,8 +639,6 @@ chrome.runtime.onStartup.addListener(async () => {
   checkForUpdateInBackground();
 });
 
-// Abre o chat (painel lateral) se estiver fechado, ou fecha se já estiver aberto.
-// Usado pelo atalho de teclado, pelo menu do botão direito e pela bolinha flutuante.
 async function abrirOuFecharChat() {
   const openWindows = [...sidePanelPorts.entries()].filter(([, set]) => set.size > 0);
   if (openWindows.length > 0) {
@@ -665,13 +649,10 @@ async function abrirOuFecharChat() {
   if (typeof tab?.windowId === 'number') chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
 }
 
-// Atalho nativo registrado no navegador (preserva gesto do usuário para abrir/fechar o Side Panel)
 chrome.commands.onCommand.addListener((cmd) => {
   if (cmd === 'open-assistant') abrirOuFecharChat();
 });
 
-// Um clique no ícone abre os 3 botões de colar. Dois cliques seguidos abrem o CHAT (o painel
-// de vínculos/debug só abre pelos botões "Painéis" do chat ou pelo menu do botão direito).
 let capiUltimoCliqueIcone = 0;
 let capiTimerCliqueIcone = null;
 const CAPI_JANELA_DUPLO_CLIQUE_MS = 380;
@@ -735,7 +716,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'FOCUS_SADE':
       irParaSade(msg.fonte, sender.tab?.id, msg.texto).then(sendResponse, () => sendResponse({ ok: false }));
       return true;
-    // O content script do site (CopHub/SADE) pediu o painel: usado pelos botões "Painéis" do chat.
     case 'OPEN_PANEL_FROM_WEB':
       getActiveTab().then(async (tab) => {
         if (!tab?.id) return sendResponse({ ok: false, error: 'Nenhuma aba para abrir o painel.' });

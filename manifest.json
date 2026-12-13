@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Capi",
-  "version": "3.9.0",
+  "version": "3.9.1",
   "description": "Capi: a capivara assistente que integra o Copycom, o SANA, o SADE, o Microsoft Teams e os demais sistemas do COPOM.",
   "icons": {
-    "16": "icons/icon-16.png",
-    "32": "icons/icon-32.png",
-    "48": "icons/icon-48.png",
-    "128": "icons/icon-128.png"
+    "16": "icons/capi-icon-default-16.png",
+    "32": "icons/capi-icon-default-32.png",
+    "48": "icons/capi-icon-default-48.png",
+    "128": "icons/capi-icon-default-128.png"
   },
   "permissions": [
     "storage",
@@ -35,8 +35,10 @@
   "action": {
     "default_title": "Capi | clique para abrir o painel",
     "default_icon": {
-      "16": "icons/icon-16.png",
-      "32": "icons/icon-32.png"
+      "16": "icons/capi-icon-default-16.png",
+      "32": "icons/capi-icon-default-32.png",
+      "48": "icons/capi-icon-default-48.png",
+      "128": "icons/capi-icon-default-128.png"
     }
   },
   "commands": {
@@ -79,6 +81,16 @@
       ],
       "run_at": "document_idle",
       "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icons/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
     }
   ]
 }
