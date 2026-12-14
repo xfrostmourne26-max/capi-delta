@@ -104,8 +104,30 @@ function add(text, cls) {
 }
 
 function run(name, args) {
+  // O toggle ao lado do campo de mensagem decide isso — não depende da IA interpretar certo.
+  if (name === 'colar_texto_capi') args = { ...args, somenteTexto: modoSoTexto };
   return chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name, args });
 }
+
+// "SADE + descrição" (padrão) ou "Só a descrição" — vale pra próxima vez que a Capi for colar.
+let modoSoTexto = false;
+const btnModoColar = document.getElementById('btn-modo-colar');
+function aplicarModoColar() {
+  btnModoColar.textContent = modoSoTexto ? '📝 Só a descrição' : '📝 SADE + descrição';
+  btnModoColar.classList.toggle('ativo', modoSoTexto);
+  btnModoColar.title = modoSoTexto
+    ? 'Agora: só a descrição da Capi substitui o campo. Clique para colar SADE + descrição.'
+    : 'Agora: cola os campos do SADE (como "Colar só SADE") + a descrição da Capi. Clique para só a descrição.';
+}
+chrome.storage.local.get('capi_colar_modo', ({ capi_colar_modo }) => {
+  modoSoTexto = capi_colar_modo === 'so-texto';
+  aplicarModoColar();
+});
+btnModoColar.addEventListener('click', () => {
+  modoSoTexto = !modoSoTexto;
+  aplicarModoColar();
+  chrome.storage.local.set({ capi_colar_modo: modoSoTexto ? 'so-texto' : 'sade-mais-texto' });
+});
 
 function addAction(a) {
   if (!NEEDS_CONFIRM.has(a.name)) {

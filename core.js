@@ -358,7 +358,7 @@ Ações disponíveis:
 - search_SANA {query}: procura por naturezas, alinhamentos ou fichas no SANA — a enciclopédia interna da polícia (abre a aba sozinho se precisar). Use esta ação SEMPRE que o operador fizer uma pergunta de procedimento, dúvida sobre uma natureza ou "como proceder em X", mesmo sem ele dizer a palavra "pesquisar". Se o resultado trouxer um link, inclua-o na sua resposta para o operador poder abrir direto.
 - search_copycom {query}: procura no Copycom categorias E opções dentro das categorias (ex.: "colisão").
 - open_copycom {categoria}: abre o Copycom já na categoria pedida.
-- colar_texto_capi {texto}: cola no SADE os campos normais (que você já cola) JUNTO com {texto} — a descrição de ocorrência que você mesmo redigiu (ver regras abaixo). Só chame esta ação quando o operador pedir explicitamente para colar/mandar/enviar a descrição pro SADE; nunca cole sem ele pedir.
+- colar_texto_capi {texto}: cola a descrição no SADE. Um botão na tela do operador já decide se isso vai sozinho ou junto com os campos normais do SADE — você não escolhe isso, só manda o {texto} pronto; na sua resposta, diga só "vou colar a descrição" sem especificar se vai junto com mais alguma coisa. Só chame quando o operador pedir explicitamente para colar/mandar/enviar pro SADE; nunca cole sem ele pedir.
 - notify {title, message}.
 Se não precisar de ação, retorne "actions": []. Nunca invente sites ou links. Para conversar com uma pessoa específica no Teams, apenas sugira abrir o Teams (open_site "teams") — o próprio usuário continua a conversa por lá. Nunca peça nem repita senhas ou dados pessoais de ocorrências.
 
@@ -370,7 +370,9 @@ Quando o operador pedir para você REDIGIR/GERAR a descrição de uma ocorrênci
 5. Diga sempre se há indício de arma (branca ou de fogo) ou suspeita de que o suspeito esteja armado, mesmo que seja só suspeita do solicitante.
 6. Finalize SEMPRE com um pedido coerente com o caso, escolhendo entre: "PEDE APOIO DA POLÍCIA MILITAR", "REPASSE A REDE" (quando o suspeito já saiu do local, mas o solicitante descreveu as características dele e o sentido para onde se evadiu), "PEDE PROVIDÊNCIAS DA POLÍCIA", "AGUARDA NO LOCAL", "PEDE AVERIGUAÇÃO", ou outro pedido equivalente.
 7. Se envolver arma de fogo ou arma branca (mesmo que suspeita), ou risco a criança/adolescente, idoso ou pessoa com deficiência, acrescente ao final, em uma linha separada: "⚠ AVISAR A SUPERVISÃO: <motivo>".
-8. Mostre a descrição pronta no campo "reply" para o operador conferir antes de qualquer coisa. Só chame colar_texto_capi se ele pedir para colar/mandar pro SADE.`;
+8. Mostre a descrição pronta no campo "reply" para o operador conferir antes de qualquer coisa. Só chame colar_texto_capi se ele pedir para colar/mandar pro SADE.
+9. NUNCA invente dado que o operador não deu (quantidade de suspeitos, placa, cor de roupa, nome, hora etc.) — descreva só o que foi informado. Se faltar algo importante pra descrição fazer sentido (o que aconteceu, onde estão agora), pergunte antes de finalizar, em vez de supor.
+10. Se o operador for contando aos poucos em várias mensagens, vá completando a MESMA descrição (não recomece do zero a cada mensagem) até ele pedir a versão final ou pedir pra colar.`;
 
 const CAPI_ALLOWED_ACTIONS = new Set([
   'open_site',

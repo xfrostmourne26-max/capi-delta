@@ -787,10 +787,32 @@
       chrome.storage.local.set({ [STORAGE_KEY_BINDINGS]: bindings }, () => {
         if (renderBindingsFn) renderBindingsFn();
       });
+      aprenderComoSiteSade();
     } else if (renderBindingsFn) {
       renderBindingsFn();
     }
     return mapped;
+  }
+
+  // Vigiar o DOM inteiro (iframes + MutationObserver) é caro — e sem a URL real do SADE
+  // configurada, a única forma de saber "isto é o SADE" é constatar na prática (campos
+  // batendo aqui). Uma vez constatado, LEMBRA este site e só então liga a vigília contínua
+  // nele; em qualquer outro site, só roda a detecção avulsa (uma vez, bem mais barata).
+  let capiEhHostSade = false;
+  let capiVigiaLigada = false;
+  function aprenderComoSiteSade() {
+    if (capiEhHostSade) return;
+    capiEhHostSade = true;
+    chrome.storage.local.get('capi_sade_hosts', ({ capi_sade_hosts }) => {
+      const hosts = Array.isArray(capi_sade_hosts) ? capi_sade_hosts : [];
+      if (!hosts.includes(location.hostname)) {
+        chrome.storage.local.set({ capi_sade_hosts: [...hosts, location.hostname].slice(-10) });
+      }
+    });
+    if (!capiVigiaLigada && IS_TOP && !IS_COPYCOM && !IS_COPOMPLUS) {
+      capiVigiaLigada = true;
+      watchDomAndIframesForAutoBind();
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -1459,6 +1481,14 @@
       return;
     }
     chrome.runtime.sendMessage({ type: 'SADE_HERE' }).catch(() => {});
+
+    // "Só a descrição": substitui o campo pelo texto da Capi, sem juntar nome/endereço/etc.
+    if (fonte === 'capi-so') {
+      clearElementValue(descEl);
+      writeElementValue(descEl, applyCase(stripLineBreaks(String(textoCapi || ''))));
+      showToast('Colada só a descrição da Capi!');
+      return;
+    }
 
     const latestExtra = fonte === 'copomplus' ? await getLatestCopomplusText()
       : fonte === 'copycom' ? await getLatestCopycomText()
@@ -2341,6 +2371,7 @@
       STORAGE_KEY_COPYCOM_BINDING,
       STORAGE_KEY_SEPARATOR,
       'copycomPayload',
+      'capi_sade_hosts',
       Shortcuts ? Shortcuts.STORAGE_KEY : 'capi_shortcuts_v1'
     ],
     (res) => {
@@ -2350,6 +2381,7 @@
       separator = formatSeparator(res[STORAGE_KEY_SEPARATOR] || ' | ');
       copycomText = res.copycomPayload?.text || '';
       copomplusText = res.copomplusPayload?.text || '';
+      capiEhHostSade = Array.isArray(res.capi_sade_hosts) && res.capi_sade_hosts.includes(location.hostname);
       if (Shortcuts) {
         shortcutsMap = Shortcuts.resolveShortcuts(res[Shortcuts.STORAGE_KEY]);
       }
@@ -2358,10 +2390,12 @@
         autoBindCopycomSaida();
         syncCopycomIfPresent();
       } else {
-        autoDetectSadeFields();
+        autoDetectSadeFields(); // uma passada avulsa — em qualquer site, é barata o bastante
+        if (capiEhHostSade && !capiVigiaLigada) { capiVigiaLigada = true; watchDomAndIframesForAutoBind(); }
+        // Site ainda não conhecido: mais algumas passadas avulsas (não uma vigília contínua),
+        // pra dar tempo de telas que montam o formulário aos poucos (Angular/React) aparecerem.
+        else if (!capiEhHostSade) [1000, 3000, 6000].forEach((ms) => setTimeout(autoDetectSadeFields, ms));
       }
-
-      watchDomAndIframesForAutoBind();
       if (renderBindingsFn) renderBindingsFn();
       if (renderManualDebugFn) renderManualDebugFn();
       if (renderShortcutsUiFn) renderShortcutsUiFn();

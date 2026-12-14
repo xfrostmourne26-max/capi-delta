@@ -425,9 +425,9 @@ const ACTIONS = {
     return queryHubPage('sana', 'SANA_SEARCH', { query }, { keepBackground: true });
   },
 
-  async colar_texto_capi({ texto }) {
+  async colar_texto_capi({ texto, somenteTexto }) {
     if (!texto || !String(texto).trim()) return { ok: false, error: 'Sem texto para colar.' };
-    return irParaSade('capi', null, String(texto));
+    return irParaSade(somenteTexto ? 'capi-so' : 'capi', null, String(texto));
   },
 
   async search_copycom({ query }) {
@@ -592,9 +592,9 @@ async function abrirPainelVinculosNaAba() {
   const tab = await getActiveTab();
   if (tab?.id) dispatchToTopFrame(tab.id, { type: 'OPEN_BIND_PANEL' });
 }
-chrome.contextMenus.onClicked.addListener((info) => {
+chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'capi-bolinha') alternarBolinha();
-  if (info.menuItemId === 'capi-abrir-chat') abrirOuFecharChat();
+  if (info.menuItemId === 'capi-abrir-chat') abrirOuFecharChat(tab);
   if (info.menuItemId === 'capi-painel-vinculos') abrirPainelVinculosNaAba();
 });
 chrome.runtime.onInstalled.addListener(() => {
@@ -639,18 +639,23 @@ chrome.runtime.onStartup.addListener(async () => {
   checkForUpdateInBackground();
 });
 
-async function abrirOuFecharChat() {
+// Recebe "tab" de quem já tem ela à mão (atalho, menu, clique no ícone) — nunca busca de novo
+// com await antes de chamar sidePanel.open(), porque isso perde o gesto do usuário e o Chrome
+// recusa abrir o painel silenciosamente.
+function abrirOuFecharChat(tab) {
   const openWindows = [...sidePanelPorts.entries()].filter(([, set]) => set.size > 0);
   if (openWindows.length > 0) {
     for (const [winId] of openWindows) closeNativeSidePanel(winId);
     return;
   }
-  const tab = await getActiveTab();
-  if (typeof tab?.windowId === 'number') chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+  const windowId = tab?.windowId;
+  if (typeof windowId !== 'number') { getActiveTab().then((t) => { if (typeof t?.windowId === 'number') chrome.sidePanel.open({ windowId: t.windowId }).catch(() => {}); }); return; }
+  chrome.sidePanel.open({ windowId }).catch((e) => console.error('[Capi] sidePanel.open falhou:', e));
 }
 
-chrome.commands.onCommand.addListener((cmd) => {
-  if (cmd === 'open-assistant') abrirOuFecharChat();
+// O 2º argumento do listener já é a aba ativa no momento do atalho — não precisa (nem deve) buscar de novo.
+chrome.commands.onCommand.addListener((cmd, tab) => {
+  if (cmd === 'open-assistant') abrirOuFecharChat(tab);
 });
 
 let capiUltimoCliqueIcone = 0;
@@ -662,7 +667,7 @@ chrome.action.onClicked.addListener((tab) => {
   if (agora - capiUltimoCliqueIcone < CAPI_JANELA_DUPLO_CLIQUE_MS) {
     clearTimeout(capiTimerCliqueIcone);
     capiUltimoCliqueIcone = 0;
-    abrirOuFecharChat();
+    abrirOuFecharChat(tab);
   } else {
     capiUltimoCliqueIcone = agora;
     clearTimeout(capiTimerCliqueIcone);
@@ -707,9 +712,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'OPEN_TEAMS': // só foca a aba, sem recarregar o Teams
       capiTeamsTab({ url: CAPI_CONFIG.TEAMS_NEWS.URL }).then(sendResponse, () => sendResponse({ ok: false }));
       return true;
-    case 'TOGGLE_BOLINHA':
-      alternarBolinha();
-      return false;
     case 'SADE_HERE':
       if (sender.tab) chrome.storage.session.set({ capi_sade_tab: sender.tab.id });
       return false;
