@@ -1791,10 +1791,17 @@
     p.style.display = isHidden ? 'block' : 'none';
   }
 
-  if (IS_TOP) {
-    chrome.runtime.onMessage.addListener((msg) => {
-      if (msg?.type === 'DO_PASTE') transferToDescricao(msg.fonte, true, msg.texto);
-    });
+  // Isolado em seu próprio try: se a extensão foi recarregada com esta página ainda aberta
+  // (contexto invalidado) ou qualquer outra coisa falhar aqui, isso NUNCA pode impedir o
+  // restante do arquivo (a partir daqui, o próprio chat) de continuar sendo definido.
+  try {
+    if (IS_TOP) {
+      chrome.runtime.onMessage.addListener((msg) => {
+        if (msg?.type === 'DO_PASTE') transferToDescricao(msg.fonte, true, msg.texto);
+      });
+    }
+  } catch (e) {
+    console.error('[Capi] Não consegui ligar o listener de colagem (recarregue a página):', e);
   }
 
   async function toggleAssistantPanel() {

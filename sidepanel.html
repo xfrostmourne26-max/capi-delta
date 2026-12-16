@@ -94,8 +94,8 @@
   .prefs-linha input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 auto; }
 
   form#f { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
-  #btn-modo-colar { flex: 0 0 auto; white-space: nowrap; font-size: 10.5px; }
-  #btn-modo-colar.ativo { background: var(--btn); color: #fff; }
+  #btn-modo-colar { flex: 0 0 auto; width: 26px; height: 26px; padding: 0; font-size: 12px; line-height: 1; align-self: center; opacity: .75; }
+  #btn-modo-colar.ativo { background: var(--btn); color: #fff; opacity: 1; }
   input, select {
     padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
     background: var(--card); color: var(--txt); font: inherit; outline: none;
@@ -186,9 +186,7 @@
       <button data-q="Preciso de suporte">Suporte</button>
     </div></details>
     <form id="f">
-      <button type="button" id="btn-modo-colar" class="sec sm" title="Ao pedir para colar no SADE: só a descrição, ou os campos do SADE + a descrição?">
-        📝 SADE + descrição
-      </button>
+      <button type="button" id="btn-modo-colar" class="sec sm" title="Ao pedir para colar no SADE: só a descrição, ou os campos do SADE + a descrição?">📝</button>
       <input id="q" placeholder="Peça algo ao Capi…" autocomplete="off">
       <button type="submit">Enviar</button>
     </form>

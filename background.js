@@ -610,6 +610,18 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   if (!data.c2s_separator) updates.c2s_separator = ' | ';
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
 
+  if (details.reason === 'install') {
+    // Instalação nova: a bolinha começa DESLIGADA (o usuário escolhe ativar em Preferências),
+    // e já abrimos o chat uma vez pra ele saber que ela existe e como usar.
+    await chrome.storage.local.set({ capi_prefs: { bolinha: 'nunca', baloes: true } });
+    try {
+      const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+      if (win?.id) await chrome.sidePanel.open({ windowId: win.id });
+    } catch (e) {
+      console.warn('[Capi] Não consegui abrir o chat sozinho na instalação (o Chrome às vezes não deixa fora de um gesto do usuário):', e);
+    }
+  }
+
   await ensureDefaultImportantSource();
   await syncImportantBadge();
   ensureTeamsNewsTab();

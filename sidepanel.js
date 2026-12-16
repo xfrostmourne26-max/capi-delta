@@ -113,11 +113,10 @@ function run(name, args) {
 let modoSoTexto = false;
 const btnModoColar = document.getElementById('btn-modo-colar');
 function aplicarModoColar() {
-  btnModoColar.textContent = modoSoTexto ? '📝 Só a descrição' : '📝 SADE + descrição';
   btnModoColar.classList.toggle('ativo', modoSoTexto);
   btnModoColar.title = modoSoTexto
-    ? 'Agora: só a descrição da Capi substitui o campo. Clique para colar SADE + descrição.'
-    : 'Agora: cola os campos do SADE (como "Colar só SADE") + a descrição da Capi. Clique para só a descrição.';
+    ? 'Ativo: ao colar, só a descrição da Capi substitui o campo. Clique para voltar a colar SADE + descrição.'
+    : 'Ao colar: SADE + descrição (padrão). Clique para colar só a descrição da Capi.';
 }
 chrome.storage.local.get('capi_colar_modo', ({ capi_colar_modo }) => {
   modoSoTexto = capi_colar_modo === 'so-texto';

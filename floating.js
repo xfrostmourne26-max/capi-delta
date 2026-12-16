@@ -1,12 +1,27 @@
-// Capivara flutuante + balão de fala.
+// ============================================================================
+// "Capi Flutuante" — a bolinha da Capivara que acompanha o usuário pela web.
+// Faz sentido ter UMA instância por ABA (cada página tem a sua, é como o
+// Chrome funciona), mas todas leem as MESMAS preferências/posição/avisos do
+// chrome.storage.local — por isso parecem "a mesma", mesmo em abas/janelas
+// diferentes. Não existe uma única bolinha "viajando" entre abas (o Chrome não
+// permite isso a um content script), e não há como ela "viver fora do
+// navegador" sem um programa à parte, de fora da extensão.
+//
+// - Clique único: abre um mini-chat ao lado da bolinha (sem precisar abrir o
+//   painel lateral) — rápido, para uma pergunta ou pedido só.
+// - Duplo clique: abre o painel lateral (o chat completo).
+// - Oculta por padrão numa instalação nova; o usuário ativa em Preferências,
+//   no painel lateral.
+// ============================================================================
 (() => {
   if (window !== window.top || window.__capiFloat) return;
   window.__capiFloat = true;
-  // Frases do balão: edite à vontade.
+
   const FALAS = {
     msg: (n, onde) => `Ei, humano! ${n} mensagem(ns) nova(s) em ${onde}. Vai ler antes que a chefia pergunte 👀`,
     update: (v) => `Saiu a versão ${v}. Me atualiza, vai? Tô me sentindo ultrapassada 🦫`
   };
+
   // Pedido do site CopHub: usar a aba do Teams.
   if (CAPI_CONFIG.HUB_HOSTS.includes(location.hostname)) {
     document.documentElement.dataset.capiVersion = chrome.runtime.getManifest().version;
@@ -17,16 +32,42 @@
       });
     });
   }
+
+  const TAM = 64; // antes 54px — "ícones pequenos demais"
   const host = document.createElement('div');
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
-    button{all:initial;cursor:pointer;position:fixed;left:14px;bottom:14px;z-index:2147483646}
-    img{width:54px;height:54px;border-radius:50%;object-fit:contain;background:#fff;box-shadow:0 4px 14px #0006;display:block;pointer-events:none;-webkit-user-drag:none;user-select:none}
-    #b{position:fixed;left:14px;bottom:78px;z-index:2147483646;max-width:240px;background:#fff;color:#0f172a;border:2px solid #3d5a80;border-radius:14px 14px 14px 2px;padding:10px 12px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 6px 20px #0004;cursor:pointer}
+    button.bola{all:initial;cursor:pointer;position:fixed;left:14px;bottom:14px;z-index:2147483646}
+    img{width:${TAM}px;height:${TAM}px;border-radius:50%;object-fit:contain;background:#fff;box-shadow:0 4px 14px #0006;display:block;pointer-events:none;-webkit-user-drag:none;user-select:none}
+    #b{position:fixed;left:14px;bottom:${TAM + 24}px;z-index:2147483646;max-width:240px;background:#fff;color:#0f172a;border:2px solid #3d5a80;border-radius:14px 14px 14px 2px;padding:10px 12px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 6px 20px #0004;cursor:pointer}
     #b[hidden]{display:none}
-  </style><div id="b" role="status" hidden></div><button title="Falar com o Capi" aria-label="Falar com o Capi"><img alt=""></button>`;
+    #mini{position:fixed;left:14px;bottom:${TAM + 24}px;z-index:2147483647;width:260px;max-width:calc(100vw - 28px);background:#fff;color:#0f172a;border:2px solid #3d5a80;border-radius:14px 14px 14px 2px;box-shadow:0 10px 30px #0006;font:13px/1.4 system-ui,sans-serif;overflow:hidden}
+    #mini[hidden]{display:none}
+    #mini-resp{padding:10px 12px;max-height:180px;overflow:auto;white-space:pre-wrap;border-bottom:1px solid #e5e7eb}
+    #mini-resp:empty{display:none}
+    #mini-form{display:flex;gap:6px;padding:8px}
+    #mini-form input{flex:1;min-width:0;border:1px solid #cbd5e1;border-radius:8px;padding:7px 9px;font:inherit}
+    #mini-form button{all:initial;cursor:pointer;background:#3d5a80;color:#fff;border-radius:8px;padding:7px 10px;font:600 12px system-ui,sans-serif}
+    #mini-form button:disabled{opacity:.6;cursor:default}
+    #mini-dica{padding:4px 12px 8px;color:#64748b;font-size:10.5px}
+  </style>
+  <div id="b" role="status" hidden></div>
+  <div id="mini" hidden>
+    <div id="mini-resp"></div>
+    <form id="mini-form">
+      <input id="mini-q" placeholder="Pergunte ou peça algo rápido…" autocomplete="off">
+      <button type="submit">Enviar</button>
+    </form>
+    <div id="mini-dica">Duplo clique na Capi abre o chat completo</div>
+  </div>
+  <button class="bola" title="Capi Flutuante" aria-label="Capi Flutuante"><img alt=""></button>`;
+
   const balao = root.getElementById('b');
   const img = root.querySelector('img');
+  const mini = root.getElementById('mini');
+  const miniResp = root.getElementById('mini-resp');
+  const miniForm = root.getElementById('mini-form');
+  const miniInput = root.getElementById('mini-q');
 
   const resolverIcone = (val) => {
     const src = val || 'icons/capi-icon-default.svg';
@@ -47,9 +88,9 @@
     timer = setTimeout(() => { balao.hidden = true; }, 12000);
   };
 
-  // 'sempre' | 'policia' (só nos sites do CopHub/Copycom/SANA, COP+ antigo e SADE) | 'nunca'.
+  // 'sempre' | 'policia' (só nos sites do CopHub/Copycom/SANA, COP+ antigo e SADE) | 'nunca' (padrão).
   function bolinhaPermitida(prefs) {
-    const modo = prefs?.bolinha || 'sempre';
+    const modo = prefs?.bolinha || 'nunca'; // instalação nova = invisível até o usuário ativar
     if (modo === 'nunca') return false;
     if (modo === 'sempre') return true;
     const policiais = new Set([...(CAPI_CONFIG.HUB_HOSTS || []), 'copomplus.vercel.app']);
@@ -59,13 +100,17 @@
     } catch (_) {}
     return policiais.has(location.hostname);
   }
-  const bola = root.querySelector('button');
+
+  const bola = root.querySelector('button.bola');
   let arrasto = null, moveu = false;
   const posicionar = (x, y) => {
-    x = Math.min(Math.max(x, 4), innerWidth - 52);
-    y = Math.min(Math.max(y, 4), innerHeight - 52);
+    x = Math.min(Math.max(x, 4), innerWidth - (TAM + 6));
+    y = Math.min(Math.max(y, 4), innerHeight - (TAM + 6));
     Object.assign(bola.style, { left: `${x}px`, top: `${y}px`, bottom: 'auto' });
-    Object.assign(balao.style, { left: `${Math.min(x, innerWidth - 270)}px`, bottom: `${innerHeight - y + 8}px` });
+    const ladoEsq = `${Math.min(x, innerWidth - 270)}px`;
+    const debaixo = `${innerHeight - y + 8}px`;
+    Object.assign(balao.style, { left: ladoEsq, bottom: debaixo });
+    Object.assign(mini.style, { left: ladoEsq, bottom: debaixo });
   };
   bola.style.touchAction = 'none';
   bola.onpointerdown = (e) => {
@@ -79,23 +124,73 @@
     moveu = true;
     posicionar(e.clientX - arrasto.dx, e.clientY - arrasto.dy);
   };
+
+  // Clique único x duplo clique: o Chrome não distingue isso sozinho pra nós aqui —
+  // esperamos uma janela curta pra ver se chega um segundo clique.
+  let ultimoClique = 0;
+  let timerClique = null;
+  const JANELA_DUPLO_CLIQUE = 320;
+
   bola.onpointerup = () => {
     arrasto = null;
     const r = bola.getBoundingClientRect();
-    if (moveu) chrome.storage.local.set({ capi_pos: { x: r.left, y: r.top } });
-    else abrir(); // clique simples; arrastar nunca abre o painel
+    if (moveu) { chrome.storage.local.set({ capi_pos: { x: r.left, y: r.top } }); return; }
+
+    const agora = Date.now();
+    if (agora - ultimoClique < JANELA_DUPLO_CLIQUE) {
+      clearTimeout(timerClique);
+      ultimoClique = 0;
+      fecharMini();
+      balao.hidden = true;
+      globalThis.capiToggle?.(); // duplo clique: painel lateral completo
+    } else {
+      ultimoClique = agora;
+      clearTimeout(timerClique);
+      timerClique = setTimeout(() => { ultimoClique = 0; abrirMini(); }, JANELA_DUPLO_CLIQUE);
+    }
   };
   bola.onpointercancel = () => { arrasto = null; };
   bola.ondragstart = (e) => e.preventDefault();
+
+  function abrirMini() {
+    balao.hidden = true;
+    mini.hidden = !mini.hidden;
+    if (!mini.hidden) setTimeout(() => miniInput.focus(), 10);
+  }
+  function fecharMini() { mini.hidden = true; }
+  bola.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') abrirMini(); };
+  document.addEventListener('pointerdown', (e) => {
+    if (!mini.hidden && e.composedPath && !e.composedPath().includes(bola) && !e.composedPath().includes(mini)) fecharMini();
+  });
+
+  // Mini-chat: manda UMA pergunta (sem o histórico da conversa — é pra ser rápido),
+  // mostra a resposta ali mesmo, e executa as ações que a Capi pedir, como no painel lateral.
+  miniForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const texto = miniInput.value.trim();
+    if (!texto) return;
+    miniInput.value = '';
+    miniInput.disabled = true;
+    miniResp.textContent = '🦫 …';
+    chrome.runtime.sendMessage({ type: 'CAPI_ASK_AI', messages: [{ role: 'user', text: texto }] }, (res) => {
+      miniInput.disabled = false;
+      miniInput.focus();
+      if (!res || res.error) { miniResp.textContent = `Não consegui responder (${res?.error || 'erro'}). Abra o chat completo (duplo clique).`; return; }
+      const data = res.data || {};
+      miniResp.textContent = data.reply || '…';
+      (data.actions || []).forEach((a) => {
+        chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args: a.args }, () => {});
+      });
+    });
+  });
+
   const falarDoSite = (falas) => {
     const sites = falas?.sites || {};
     const h = location.hostname.replace(/^www\./, '');
     const dom = Object.keys(sites).find((d) => h === d || h.endsWith(`.${d}`));
     if (dom) falar(sites[dom]);
   };
-  const abrir = () => { balao.hidden = true; globalThis.capiToggle?.(); };
-  balao.onclick = abrir;
-  bola.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') abrir(); };
+  balao.onclick = abrirMini;
 
   const naoLidas = (inbox = []) => {
     const n = inbox.filter((m) => !m.read);

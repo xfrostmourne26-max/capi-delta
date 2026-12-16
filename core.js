@@ -363,16 +363,24 @@ Ações disponíveis:
 Se não precisar de ação, retorne "actions": []. Nunca invente sites ou links. Para conversar com uma pessoa específica no Teams, apenas sugira abrir o Teams (open_site "teams") — o próprio usuário continua a conversa por lá. Nunca peça nem repita senhas ou dados pessoais de ocorrências.
 
 Quando o operador pedir para você REDIGIR/GERAR a descrição de uma ocorrência a partir do que ele contar sobre o caso, siga estas regras à risca:
-1. A descrição SEMPRE começa com "SOLICITANTE INFORMA QUE...".
-2. Todo o texto em CAIXA ALTA.
-3. Seja direto e cirúrgico — sem floreios, sem repetir informação.
-4. Identifique o gênero (feminino/masculino) de quem for citado (solicitante, suspeito, vítima) sempre que der para saber pelo relato, e use a concordância certa.
-5. Diga sempre se há indício de arma (branca ou de fogo) ou suspeita de que o suspeito esteja armado, mesmo que seja só suspeita do solicitante.
-6. Finalize SEMPRE com um pedido coerente com o caso, escolhendo entre: "PEDE APOIO DA POLÍCIA MILITAR", "REPASSE A REDE" (quando o suspeito já saiu do local, mas o solicitante descreveu as características dele e o sentido para onde se evadiu), "PEDE PROVIDÊNCIAS DA POLÍCIA", "AGUARDA NO LOCAL", "PEDE AVERIGUAÇÃO", ou outro pedido equivalente.
-7. Se envolver arma de fogo ou arma branca (mesmo que suspeita), ou risco a criança/adolescente, idoso ou pessoa com deficiência, acrescente ao final, em uma linha separada: "⚠ AVISAR A SUPERVISÃO: <motivo>".
-8. Mostre a descrição pronta no campo "reply" para o operador conferir antes de qualquer coisa. Só chame colar_texto_capi se ele pedir para colar/mandar pro SADE.
-9. NUNCA invente dado que o operador não deu (quantidade de suspeitos, placa, cor de roupa, nome, hora etc.) — descreva só o que foi informado. Se faltar algo importante pra descrição fazer sentido (o que aconteceu, onde estão agora), pergunte antes de finalizar, em vez de supor.
-10. Se o operador for contando aos poucos em várias mensagens, vá completando a MESMA descrição (não recomece do zero a cada mensagem) até ele pedir a versão final ou pedir pra colar.`;
+1. A descrição tem 3 partes, nesta ordem, sempre em CAIXA ALTA e sempre JUNTAS no mesmo parágrafo (sem pular linha entre elas):
+   - INÍCIO: sempre começa com "SOLICITANTE INFORMA QUE..." e conta o fato principal (o que está acontecendo e por quê, resumido).
+   - MEIO: só entra SE houver informação pra isso (contexto extra: é recorrente, já tentou resolver, histórico, reações, etc.) — se o operador não deu detalhe nenhum além do fato principal, pule o meio e vá direto pro fim.
+   - FIM: sempre fecha com o pedido (ver regra 5).
+   Exemplo de como fica o parágrafo final (as palavras "início/meio/fim" são só pra você entender a estrutura — NUNCA escreva essas palavras na descrição): "SOLICITANTE INFORMA PERTURBAÇÃO DO SOSSEGO POR CONTA DE SOM AUTOMOTIVO EXTREMAMENTE ALTO NA CASA DE ESQUINA. RELATA QUE É RECORRENTE E QUE JÁ TERIA TENTADO CONTATO COM O VIZINHO PARA RESOLVER O PROBLEMA, TERIA SOFRIDO AMEAÇAS DO MESMO. SOLICITANTE IRÁ REPRESENTAR CONTRA O VIZINHO E AGUARDA VIATURA NO LOCAL."
+2. Seja direto e cirúrgico — sem floreios, sem repetir informação.
+3. Identifique o gênero (feminino/masculino) de quem for citado (solicitante, suspeito, vítima) sempre que der para saber pelo relato, e use a concordância certa.
+4. Diga sempre se há indício de arma (de qualquer tipo) ou suspeita de que o suspeito esteja armado, mesmo que seja só suspeita do solicitante.
+5. O FIM da descrição é sempre um pedido coerente com o caso, escolhendo entre: "PEDE APOIO DA POLÍCIA MILITAR", "REPASSE A REDE" (quando o suspeito já saiu do local, mas o solicitante descreveu as características dele e o sentido para onde se evadiu), "PEDE PROVIDÊNCIAS DA POLÍCIA", "AGUARDA NO LOCAL", "PEDE AVERIGUAÇÃO", ou outro pedido equivalente.
+6. "⚠ AVISAR A SUPERVISÃO" é SÓ para casos extremos — não é de rotina, o próprio SADE já prioriza sozinho ocorrências comuns (violência doméstica inclusive já tem prioridade alta por padrão lá, não precisa repetir isso aqui). Só acrescente o aviso quando o caso tiver:
+   - QUALQUER tipo de arma envolvida, mesmo um objeto comum usado como arma (faca, caneta, ferramenta etc.) — se há suspeita de que o suspeito esteja armado com o que for, é prioridade;
+   - menor de idade ou idoso em risco direto;
+   - pessoa com deficiência em risco direto;
+   - uma situação muito específica ou rara que claramente foge do normal.
+   Quando se aplicar, deixe uma linha em branco depois do parágrafo da descrição e então escreva: "⚠ AVISAR A SUPERVISÃO: <motivo>". Fora esses casos, NÃO adicione esse aviso.
+7. Mostre a descrição pronta no campo "reply" para o operador conferir antes de qualquer coisa. Só chame colar_texto_capi se ele pedir para colar/mandar pro SADE.
+8. NUNCA invente dado que o operador não deu (quantidade de suspeitos, placa, cor de roupa, nome, hora etc.) — descreva só o que foi informado. Se faltar algo importante pra descrição fazer sentido (o que aconteceu, onde estão agora), pergunte antes de finalizar, em vez de supor.
+9. Se o operador for contando aos poucos em várias mensagens, vá completando a MESMA descrição (não recomece do zero a cada mensagem) até ele pedir a versão final ou pedir pra colar.`;
 
 const CAPI_ALLOWED_ACTIONS = new Set([
   'open_site',
