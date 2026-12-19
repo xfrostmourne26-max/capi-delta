@@ -180,6 +180,12 @@ async function ensureContentScriptReady(tabId) {
     if (pong?.ready) return true;
   } catch (_) {}
 
+  // Páginas internas do navegador (chrome://, a Web Store, PDFs, etc.) NUNCA aceitam scripts
+  // de extensão, mesmo com host_permissions em <all_urls> — tentar aqui só gera um erro feio
+  // no console. Confere antes de tentar injetar.
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!/^https?:\/\//i.test(tab?.url || '')) return false;
+
   const files = ['core.js', 'content.js'];
   try {
     await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
@@ -263,6 +269,30 @@ function closeNativeSidePanel(windowId) {
   return true;
 }
 
+// Mesma lógica do send() do painel lateral: tenta responder por palavra-chave (grátis, sem IA)
+// antes de perguntar ao Gemini, e sempre grava no histórico salvo — usado tanto pelo painel
+// lateral quanto pelo mini-chat da bolinha, pra nunca se comportarem diferente.
+async function capiProcessarMensagem(texto) {
+  const hist = await CapiGemini.loadHistory();
+  hist.push({ role: 'user', text: texto });
+  await CapiGemini.saveHistory(hist);
+
+  const faqHit = CapiFAQ.match(texto);
+  if (faqHit) {
+    hist.push({ role: 'model', text: faqHit.answer });
+    await CapiGemini.saveHistory(hist);
+    const actions = [];
+    if (faqHit.siteKey) actions.push({ name: 'open_site', args: { site: faqHit.siteKey } });
+    if (faqHit.action) actions.push(faqHit.action);
+    return { reply: faqHit.answer, actions };
+  }
+
+  const data = await CapiGemini.askGemini(hist);
+  hist.push({ role: 'model', text: data.reply || '' });
+  await CapiGemini.saveHistory(hist);
+  return { reply: data.reply || '', actions: (data.actions || []).slice(0, 3) };
+}
+
 async function irParaSade(fonte, origem, texto) {
   const { capi_sade_tab: id } = await chrome.storage.session.get('capi_sade_tab');
   const tab = (id && (await chrome.tabs.get(id).catch(() => null))) ||
@@ -322,6 +352,42 @@ let capiUltimaAbaId = null;
 chrome.tabs.onActivated.addListener(({ tabId }) => { capiUltimaAbaId = tabId; });
 chrome.tabs.onRemoved.addListener((tabId) => { if (capiUltimaAbaId === tabId) capiUltimaAbaId = null; });
 chrome.tabs.query({ active: true }).then((tabs) => { if (tabs[0]) capiUltimaAbaId = tabs[0].id; });
+
+// ---------------------------------------------------------------------------------------
+// Com mais de uma aba (ou mais de uma JANELA do navegador) abertas, cada uma injeta sua
+// própria bolinha de forma independente — é como extensões de navegador funcionam, não dá
+// pra ter "uma figura só" de verdade. O mais perto disso que dá pra chegar: o background
+// decide qual É a aba "certa" agora (a aba ativa da janela que está em foco) e manda ESSA
+// aba mostrar a bolinha, mandando todas as outras ficar escondidas — então, na prática,
+// só aparece uma por vez, e ela "segue" o usuário ao trocar de aba ou de janela.
+// ---------------------------------------------------------------------------------------
+let capiAbaComBolinha = null;
+
+function capiAvisarBolinha(tabId, mostrar) {
+  if (typeof tabId !== 'number') return;
+  chrome.tabs.sendMessage(tabId, { type: mostrar ? 'CAPI_BOLINHA_MOSTRAR' : 'CAPI_BOLINHA_ESCONDER' }).catch(() => {});
+}
+
+function capiEscolherAbaDaBolinha(tabId) {
+  if (typeof tabId !== 'number' || tabId === capiAbaComBolinha) return;
+  const anterior = capiAbaComBolinha;
+  capiAbaComBolinha = tabId;
+  if (anterior != null) capiAvisarBolinha(anterior, false);
+  capiAvisarBolinha(tabId, true);
+}
+
+chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
+  try {
+    const win = await chrome.windows.get(windowId);
+    if (win.focused) capiEscolherAbaDaBolinha(tabId);
+  } catch (_) {}
+});
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return; // navegador perdeu o foco pro sistema operacional
+  const [tab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
+  if (tab?.id) capiEscolherAbaDaBolinha(tab.id);
+});
+chrome.tabs.onRemoved.addListener((tabId) => { if (capiAbaComBolinha === tabId) capiAbaComBolinha = null; });
 
 async function getActiveTab() {
   if (capiUltimaAbaId != null) {
@@ -419,6 +485,15 @@ const ACTIONS = {
     const tab = await getActiveTab();
     if (!tab?.id) return { ok: false, error: 'Sem aba ativa' };
     return { ok: await dispatchToTopFrame(tab.id, { type: 'OPEN_BIND_PANEL' }) };
+  },
+
+  // Fecha as janelas/painéis DO PRÓPRIO CAPI (chat lateral, mini-chat da bolinha, botões de
+  // colar). Nunca fecha abas ou janelas do navegador em si — isso o operador faz sozinho.
+  async fechar_capi() {
+    const tab = await getActiveTab();
+    for (const [winId] of sidePanelPorts) closeNativeSidePanel(winId);
+    if (tab?.id) dispatchToTopFrame(tab.id, { type: 'CLOSE_FLOATING' });
+    return { ok: true };
   },
 
   async search_SANA({ query }) {
@@ -594,11 +669,12 @@ async function abrirPainelVinculosNaAba() {
 }
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'capi-bolinha') alternarBolinha();
-  if (info.menuItemId === 'capi-abrir-chat') abrirOuFecharChat(tab);
   if (info.menuItemId === 'capi-painel-vinculos') abrirPainelVinculosNaAba();
 });
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({ id: 'capi-abrir-chat', title: 'Abrir o chat do Capi', contexts: ['action'] }, () => void chrome.runtime.lastError);
+  // "Abrir o chat do Capi" foi removido daqui: o Chrome já coloca um item nativo de "Abrir
+  // painel lateral" no mesmo menu sempre que a extensão declara side_panel — tínhamos os dois,
+  // fazendo a mesma coisa, lado a lado.
   chrome.contextMenus.create({ id: 'capi-painel-vinculos', title: 'Painel de vínculos (SADE)', contexts: ['action'] }, () => void chrome.runtime.lastError);
   chrome.contextMenus.create({ id: 'capi-bolinha', title: 'Mostrar/ocultar a indicação (bolinha)', contexts: ['action'] }, () => void chrome.runtime.lastError);
 });
@@ -758,6 +834,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       CapiGemini.askGemini(msg.messages || [])
         .then((data) => sendResponse({ data }))
         .catch((err) => sendResponse({ error: err?.message || String(err) }));
+      return true;
+    // Usado pelo mini-chat da bolinha flutuante: mesma lógica do painel lateral (resposta
+    // rápida por palavra-chave antes de gastar IA, e grava no MESMO histórico salvo) — sem
+    // isso, um comando que funciona no painel lateral podia simplesmente não ser reconhecido
+    // aqui, e a conversa começada na bolinha não aparecia depois no painel.
+    // A bolinha de uma página recém-carregada pergunta "sou eu quem deveria aparecer agora?".
+    case 'CAPI_FLOAT_READY': {
+      const tabId = sender.tab?.id;
+      if (typeof tabId !== 'number') { sendResponse({ mostrar: false }); return false; }
+      (async () => {
+        if (capiAbaComBolinha == null) {
+          // Primeira bolinha a avisar desde que o navegador abriu: só vira "a escolhida" se
+          // ela realmente for a aba ativa da janela em foco agora (evita uma aba de fundo,
+          // que só ainda não tinha avisado, roubar o posto de uma aba que já está na tela).
+          const tab = await chrome.tabs.get(tabId).catch(() => null);
+          const win = tab ? await chrome.windows.get(tab.windowId).catch(() => null) : null;
+          if (tab?.active && win?.focused) capiAbaComBolinha = tabId;
+        }
+        sendResponse({ mostrar: tabId === capiAbaComBolinha });
+      })();
+      return true;
+    }
+    case 'CAPI_CHAT_MESSAGE':
+      capiProcessarMensagem(msg.text)
+        .then((r) => sendResponse({ ok: true, ...r }))
+        .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
       return true;
     case 'CAPI_RUN_ACTION':
       runAction(msg.name, msg.args).then(sendResponse);

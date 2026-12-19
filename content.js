@@ -982,35 +982,23 @@
         --shadow:0 10px 24px rgba(2,6,23,0.65);
       }
       * { box-sizing: border-box; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+      /* Sem fundo, sem título, sem bordas — só os botões flutuam sobre a página; cada botão já
+         tem sua própria cor sólida (abaixo), então continuam bem visíveis e clicáveis. */
       #quick-bar {
         position: fixed; bottom: 10px; right: 10px;
         width: 215px; max-width: calc(100vw - 20px);
-        background: var(--bg-card); color: var(--txt); border-radius: 9px;
-        box-shadow: var(--shadow); font-size: 10.5px;
-        z-index: 2147483647; border: 1px solid var(--line-soft);
-        padding: 6px; display: none; flex-direction: column;
-        align-items: stretch; gap: 5px; pointer-events: auto;
+        background: transparent; color: var(--txt); font-size: 10.5px;
+        z-index: 2147483647; padding: 4px; display: none; flex-direction: column;
+        align-items: stretch; gap: 5px; pointer-events: auto; cursor: grab;
       }
-      #quick-bar.horizontal { width: auto; }
-      #quick-top {
-        display: flex; justify-content: space-between; align-items: center; gap: 4px;
-        font-weight: 700; color: var(--txt); cursor: grab; padding: 0 2px;
-        user-select: none; touch-action: none; letter-spacing: 0.02em;
-        white-space: nowrap; flex: 0 0 auto;
-      }
-      #quick-top:active { cursor: grabbing; }
-      #quick-top .quick-top-acoes { display: flex; align-items: center; gap: 2px; }
-      #quick-bar .dir-btn {
-        cursor: pointer; width: auto; padding: 3px 7px; margin: 0;
-        font-size: 12px; line-height: 1; color: var(--mut);
-        background: var(--bg-sub); border: 1px solid var(--line-soft); border-radius: 4px;
-      }
-      #quick-bar .dir-btn:hover { color: var(--txt); border-color: var(--txt); }
-      #quick-bar .quick-botoes { display: flex; flex-direction: column; gap: 5px; }
+      #quick-bar:active { cursor: grabbing; }
+      #quick-bar.horizontal { width: auto; cursor: default; }
+      #quick-bar .quick-botoes { display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+      #quick-bar .quick-botoes button { pointer-events: auto; box-shadow: 0 2px 10px #0004; }
       #quick-bar.horizontal .quick-botoes { flex-direction: row; flex-wrap: wrap; }
-      #quick-bar.horizontal button:not(.close-btn):not(.dir-btn) { width: auto; flex: 1 1 auto; }
-      #quick-bar button:not(.close-btn):not(.dir-btn) {
-        width: 100%; text-align: left; padding: 5px 7px; font-size: 9.5px;
+      #quick-bar.horizontal .quick-botoes button { width: auto; flex: 1 1 auto; }
+      #quick-bar .quick-botoes button {
+        width: 100%; text-align: left; padding: 6px 8px; font-size: 9.5px; border-radius: 6px;
       }
       #quick-bar .kbd-hint {
         float: right; margin-left: 4px;
@@ -1422,6 +1410,27 @@
     return cleanRedundantRegion(t, true);
   }
 
+  // Remove um valor que já vai aparecer como campo separado (nome, número, bairro etc.) de
+  // DENTRO de outro texto livre (o endereço) quando ele estiver repetido lá também — é o mesmo
+  // problema que já existia com a cidade, só que também acontecia com número e bairro: o campo
+  // "Endereço" do SADE às vezes já vem com tudo junto ("RUA X, 414, BAIRRO Y"), e colar os campos
+  // separados por cima disso duplicava cada pedaço.
+  function removerValorRepetido(texto, valor) {
+    let t = stripLineBreaks(texto);
+    const v = stripLineBreaks(valor).trim();
+    if (!t || !v) return t;
+    const esc = escapeRegExp(v);
+    const L = '(?<![\\p{L}\\d])', R = '(?![\\p{L}\\d])';
+    const rxs = [
+      new RegExp(`\\s*[,;\\/-]\\s*${L}${esc}${R}(?=\\s*(?:[,;\\/-]|$))`, 'giu'),
+      new RegExp(`^\\s*${L}${esc}${R}\\s*[,;\\/-]\\s*`, 'iu'),
+      new RegExp(`(?<=[\\d,])\\s+${L}${esc}${R}\\s*$`, 'iu')
+    ];
+    for (const rx of rxs) t = t.replace(rx, '');
+    if (new RegExp(`^${esc}$`, 'iu').test(t.trim())) t = '';
+    return cleanRedundantRegion(t, true);
+  }
+
   function buildFormattedParts(fonte = 'copycom', latestExtraText = '') {
     const getVal = (k, isLocation = false) => {
       if (!bindings[k]) return '';
@@ -1431,16 +1440,21 @@
     };
 
     const cidade = getVal('municipio', true);
-    const semCidade = (txt) => removeCityFromText(txt, cidade);
+    const numero = getVal('numero');
+    const bairro = getVal('bairro', true);
+
+    let enderecoLimpo = removeCityFromText(getVal('endereco', true), cidade);
+    if (numero) enderecoLimpo = removerValorRepetido(enderecoLimpo, numero);
+    if (bairro) enderecoLimpo = removerValorRepetido(enderecoLimpo, bairro);
 
     const parts = [
       getVal('nome'),
       getVal('contato'),
       cidade,
-      semCidade(getVal('endereco', true)),   // endereço sem repetir a cidade
-      getVal('numero'),
-      semCidade(getVal('bairro', true)),
-      semCidade(getVal('complemento', true))
+      enderecoLimpo,
+      numero,
+      bairro,
+      removerValorRepetido(removeCityFromText(getVal('complemento', true), cidade), numero)
     ].filter(Boolean);
 
     if (fonte !== 'sade') {
@@ -1867,47 +1881,23 @@
   /* Construção da Quick Bar e Painel Vincular + Atalhos                 */
   /* ------------------------------------------------------------------ */
 
+  // Aplica a orientação salva (vertical/horizontal) sempre que o painel existir — chamada na
+  // criação e de novo se a pessoa mudar isso nas Preferências do painel lateral.
+  function aplicarDirecaoQuickBar(horizontal) {
+    if (quickBarEl) quickBarEl.classList.toggle('horizontal', Boolean(horizontal));
+  }
+
   function buildQuickBar() {
     mountShadowHost();
     if (quickBarEl) return quickBarEl;
 
+    // Sem título, sem botão de fechar/orientação aqui dentro — o operador já sabe o que é isso,
+    // e esses controles agora moram no painel lateral (aba Configurações), pra sobrar o máximo
+    // de tela possível pra página por trás. Fundo transparente: só os botões aparecem de verdade.
     quickBarEl = document.createElement('div');
     quickBarEl.id = 'quick-bar';
 
-    const top = document.createElement('div');
-    top.id = 'quick-top';
-    const titleSpan = document.createElement('span');
-    titleSpan.textContent = 'COLAR NO SADE';
-
-    // Discreto, ao lado do × — alterna os botões entre empilhados (padrão) e lado a lado.
-    const dirBtn = document.createElement('button');
-    dirBtn.type = 'button';
-    dirBtn.className = 'dir-btn';
-    dirBtn.title = 'Alternar botões: vertical / horizontal';
-    dirBtn.textContent = '↔'; // ícone já aparece na hora; o estado salvo só ajusta se for diferente
-
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'close-btn';
-    closeBtn.textContent = '×';
-    closeBtn.addEventListener('click', () => {
-      quickBarEl.style.display = 'none';
-    });
-
-    const acoes = document.createElement('div');
-    acoes.className = 'quick-top-acoes';
-    acoes.append(dirBtn, closeBtn);
-    top.append(titleSpan, acoes);
-
-    const aplicarDirecao = (horizontal) => {
-      quickBarEl.classList.toggle('horizontal', horizontal);
-      dirBtn.textContent = horizontal ? '↕' : '↔';
-    };
-    chrome.storage.local.get('capi_quickbar_dir', (res) => aplicarDirecao(res.capi_quickbar_dir === 'horizontal'));
-    dirBtn.addEventListener('click', () => {
-      const horizontal = !quickBarEl.classList.contains('horizontal');
-      aplicarDirecao(horizontal);
-      chrome.storage.local.set({ capi_quickbar_dir: horizontal ? 'horizontal' : 'vertical' });
-    });
+    chrome.storage.local.get('capi_quickbar_dir', (res) => aplicarDirecaoQuickBar(res.capi_quickbar_dir === 'horizontal'));
 
     // Só os 3 botões — preview do Copycom/COP+ e o separador moraram para o painel de Vínculos (duplo clique).
     const botoesBox = document.createElement('div');
@@ -1935,9 +1925,9 @@
     };
     syncShortcutBadgesFn();
 
-    quickBarEl.append(top, botoesBox);
+    quickBarEl.append(botoesBox);
     shadowRoot.appendChild(quickBarEl);
-    makeDraggable(quickBarEl, top);
+    makeDraggable(quickBarEl, quickBarEl); // arraste pelo espaço entre os botões (sem barra de título)
     return quickBarEl;
   }
 
@@ -2483,6 +2473,9 @@
       separator = formatSeparator(changes[STORAGE_KEY_SEPARATOR].newValue || ' | ');
       if (syncSeparatorUiFn) syncSeparatorUiFn();
     }
+    if (changes.capi_quickbar_dir) {
+      aplicarDirecaoQuickBar(changes.capi_quickbar_dir.newValue === 'horizontal');
+    }
     if (Shortcuts && changes[Shortcuts.STORAGE_KEY]) {
       shortcutsMap = Shortcuts.resolveShortcuts(changes[Shortcuts.STORAGE_KEY].newValue);
       if (renderShortcutsUiFn) renderShortcutsUiFn();
@@ -2518,6 +2511,12 @@
 
       if (msg?.type === 'OPEN_BIND_PANEL') {
         toggleBindPanelModal();
+        sendResponse({ ok: true });
+      }
+
+      if (msg?.type === 'CLOSE_FLOATING') {
+        if (quickBarEl) quickBarEl.style.display = 'none';
+        if (bindPanelEl) bindPanelEl.style.display = 'none';
         sendResponse({ ok: true });
       }
 

@@ -83,6 +83,7 @@
   #paineis summary::before, #prefs summary::before, #sug summary::before { content: '▸'; font-size: 10px; transition: transform .15s; }
   #paineis[open] summary::before, #prefs[open] summary::before, #sug[open] summary::before { transform: rotate(90deg); }
 
+  .chat-top { display: flex; justify-content: flex-end; padding: 6px 12px 0; }
   .paineis-botoes { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 10px; }
   .prefs-box { display: flex; flex-direction: column; gap: 10px; padding: 2px 12px 12px; font-size: 12px; color: var(--txt); }
   .prefs-linha { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -152,31 +153,16 @@
     <button class="active" data-tab="chat">Chat</button>
     <button data-tab="important">Importantes</button>
     <button data-tab="shortcuts">Atalhos</button>
-    <button data-tab="gemini">IA</button>
+    <button data-tab="config">Configurações</button>
   </nav>
 
   <!-- ABA 1: CHAT & CAIXA DE ENTRADA IMPORTANTE -->
   <section id="view-chat" class="view active">
+    <div class="chat-top">
+      <button type="button" id="btn-limpar-chat" class="sec sm" title="Limpar esta conversa">🗑️ Limpar chat</button>
+    </div>
     <div id="log"></div>
-    <details id="paineis"><summary>🧩 Painéis</summary><div class="paineis-botoes">
-      <button type="button" class="sec sm" data-painel="quick">Botões de colar</button>
-      <button type="button" class="sec sm" data-painel="bind">Painel de vínculos</button>
-    </div></details>
-    <details id="prefs"><summary>⚙️ Preferências</summary><div class="prefs-box">
-      <label class="prefs-linha">
-        <span>Indicação (bolinha) flutuante</span>
-        <select id="pref-bolinha">
-          <option value="sempre">Sempre visível</option>
-          <option value="policia">Só nos sites da polícia</option>
-          <option value="nunca">Nunca mostrar</option>
-        </select>
-      </label>
-      <label class="prefs-linha">
-        <span>A Capi pode falar comigo por balões de mensagem</span>
-        <input type="checkbox" id="pref-baloes">
-      </label>
-    </div></details>
-  <details id="sug"><summary>💡 Sugestões</summary><div id="quick">
+    <details id="sug"><summary>💡 Sugestões</summary><div id="quick">
       <button data-action="open_site" data-site="sade">Abrir SADE</button>
       <button data-action="open_site" data-site="copycom">Abrir Copycom</button>
       <button data-action="open_site" data-site="sana">Abrir SANA</button>
@@ -243,16 +229,54 @@
   </section>
 
   <!-- ABA 4: CONEXÃO COM O GEMINI -->
-  <section id="view-gemini" class="view">
+  <section id="view-config" class="view">
     <div class="scroll-pane">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">⚙️ Preferências</span>
+        </div>
+        <div class="prefs-box">
+          <label class="prefs-linha">
+            <span>Indicação (bolinha) flutuante</span>
+            <select id="pref-bolinha">
+              <option value="sempre">Sempre visível</option>
+              <option value="policia">Só nos sites da polícia</option>
+              <option value="nunca">Nunca mostrar (padrão)</option>
+            </select>
+          </label>
+          <label class="prefs-linha">
+            <span>A Capi pode falar comigo por balões de mensagem</span>
+            <input type="checkbox" id="pref-baloes">
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">🧩 Painel de colar (clique único na bolinha/ícone)</span>
+        </div>
+        <div class="prefs-box">
+          <label class="prefs-linha">
+            <span>Botões na tela</span>
+            <select id="pref-quickbar-dir">
+              <option value="vertical">Empilhados (vertical)</option>
+              <option value="horizontal">Lado a lado (horizontal)</option>
+            </select>
+          </label>
+        </div>
+        <div class="paineis-botoes">
+          <button type="button" class="sec sm" data-painel="quick">Abrir/fechar botões de colar</button>
+          <button type="button" class="sec sm" data-painel="bind">Painel de vínculos (debug)</button>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <span class="card-title">Conectar o Capi à IA</span>
         </div>
         <div class="muted">
           <b>Opção 1 (recomendada por enquanto): gere uma chave gratuita em aistudio.google.com e
-          cole abaixo.</b> Sem isso, a IA não vai responder — ainda não existe um servidor
-          compartilhado no ar (veja o aviso abaixo do campo de URL).
+          cole abaixo.</b> Sem chave própria, o Capi usa o servidor compartilhado do CopHub.
         </div>
         <form id="gem-form" class="form-grid">
           <label class="field-lbl" for="gem-key">Chave API do Google AI Studio</label>

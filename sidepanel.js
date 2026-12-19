@@ -539,10 +539,11 @@ document.querySelectorAll('[data-painel]').forEach((b) => b.addEventListener('cl
 }));
 
 // Preferências da indicação (bolinha) — valem em qualquer site, até fechar o navegador.
+// Some com a extensão desligada por padrão (uma instalação nova só liga aqui, de propósito).
 const prefBolinha = document.getElementById('pref-bolinha');
 const prefBaloes = document.getElementById('pref-baloes');
 chrome.storage.local.get('capi_prefs', ({ capi_prefs }) => {
-  prefBolinha.value = capi_prefs?.bolinha || 'sempre';
+  prefBolinha.value = capi_prefs?.bolinha || 'nunca';
   prefBaloes.checked = capi_prefs?.baloes !== false;
 });
 function salvarPrefsCapi() {
@@ -550,3 +551,21 @@ function salvarPrefsCapi() {
 }
 prefBolinha.addEventListener('change', salvarPrefsCapi);
 prefBaloes.addEventListener('change', salvarPrefsCapi);
+
+// Orientação do painel de colar (vertical/horizontal) — o painel em si não tem mais esse botão,
+// mora aqui agora, pra sobrar mais tela livre pro operador ver a página por trás.
+const prefQuickbarDir = document.getElementById('pref-quickbar-dir');
+chrome.storage.local.get('capi_quickbar_dir', ({ capi_quickbar_dir }) => {
+  prefQuickbarDir.value = capi_quickbar_dir === 'horizontal' ? 'horizontal' : 'vertical';
+});
+prefQuickbarDir.addEventListener('change', () => {
+  chrome.storage.local.set({ capi_quickbar_dir: prefQuickbarDir.value });
+});
+
+// "Limpar chat": some com a conversa na tela E com o histórico salvo (chrome.storage) — não é
+// só visual, senão a próxima vez que o painel abrir ela volta a aparecer.
+document.getElementById('btn-limpar-chat').addEventListener('click', async () => {
+  if (!confirm('Limpar esta conversa? O histórico salvo também será apagado.')) return;
+  log.replaceChildren();
+  if (Gemini) await Gemini.saveHistory([]);
+});

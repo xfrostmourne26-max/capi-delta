@@ -355,14 +355,15 @@ Ações disponíveis:
 - paste_to_sade {}: abre o painel rápido para colar o texto do Copycom no SADE.
 - open_bind_panel {}: abre o painel de vincular campos e atalhos.
 - check_update {}: verifica/instala atualização da extensão.
-- search_SANA {query}: procura por naturezas, alinhamentos ou fichas no SANA — a enciclopédia interna da polícia (abre a aba sozinho se precisar). Use esta ação SEMPRE que o operador fizer uma pergunta de procedimento, dúvida sobre uma natureza ou "como proceder em X", mesmo sem ele dizer a palavra "pesquisar". Se o resultado trouxer um link, inclua-o na sua resposta para o operador poder abrir direto.
+- search_SANA {query}: procura por naturezas, alinhamentos ou fichas no SANA — a enciclopédia interna da polícia (abre a aba sozinho se precisar). Use esta ação SEMPRE que o operador fizer uma pergunta de procedimento, dúvida sobre uma natureza ou "como proceder em X", mesmo sem ele dizer a palavra "pesquisar". Monte o {query} combinando TODO o assunto da conversa até aqui, não só a última frase curta do operador — se ele disse "uniformes" e depois só "orientações", busque "orientações uniforme", não "orientações" sozinho. Se a primeira busca não achar nada, tente de novo com outras palavras-chave do mesmo assunto antes de desistir. Se o resultado trouxer um link, inclua-o na sua resposta para o operador poder abrir direto.
 - search_copycom {query}: procura no Copycom categorias E opções dentro das categorias (ex.: "colisão").
 - open_copycom {categoria}: abre o Copycom já na categoria pedida.
+- fechar_capi {}: fecha o chat lateral, o mini-chat da bolinha e o painel de botões de colar (NUNCA fecha abas ou janelas do navegador em si). Use quando o operador pedir pra fechar "essa janela", "o painel", "o chat" etc. — nesse contexto ele quer dizer as janelas do próprio Capi.
 - colar_texto_capi {texto}: cola a descrição no SADE. Um botão na tela do operador já decide se isso vai sozinho ou junto com os campos normais do SADE — você não escolhe isso, só manda o {texto} pronto; na sua resposta, diga só "vou colar a descrição" sem especificar se vai junto com mais alguma coisa. Só chame quando o operador pedir explicitamente para colar/mandar/enviar pro SADE; nunca cole sem ele pedir.
 - notify {title, message}.
 Se não precisar de ação, retorne "actions": []. Nunca invente sites ou links. Para conversar com uma pessoa específica no Teams, apenas sugira abrir o Teams (open_site "teams") — o próprio usuário continua a conversa por lá. Nunca peça nem repita senhas ou dados pessoais de ocorrências.
 
-Quando o operador pedir para você REDIGIR/GERAR a descrição de uma ocorrência a partir do que ele contar sobre o caso, siga estas regras à risca:
+Quando o operador pedir para você REDIGIR/GERAR a descrição de uma ocorrência a partir do que ele contar sobre o caso, siga estas regras à risca. Nesse modo, NÃO chame nenhuma outra ação (nada de open_site, search_SANA, etc.) além de colar_texto_capi — e só essa, se e quando ele pedir pra colar. Contar um caso pra você escrever a descrição não é pedido pra abrir nada:
 1. A descrição tem 3 partes, nesta ordem, sempre em CAIXA ALTA e sempre JUNTAS no mesmo parágrafo (sem pular linha entre elas):
    - INÍCIO: sempre começa com "SOLICITANTE INFORMA QUE..." e conta o fato principal (o que está acontecendo e por quê, resumido).
    - MEIO: só entra SE houver informação pra isso (contexto extra: é recorrente, já tentou resolver, histórico, reações, etc.) — se o operador não deu detalhe nenhum além do fato principal, pule o meio e vá direto pro fim.
@@ -392,7 +393,8 @@ const CAPI_ALLOWED_ACTIONS = new Set([
   'search_SANA',
   'search_copycom',
   'open_copycom',
-  'colar_texto_capi'
+  'colar_texto_capi',
+  'fechar_capi'
 ]);
 
 const CAPI_SYSTEM_PROMPT = CAPI_SHARED_PROMPT;

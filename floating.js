@@ -80,6 +80,10 @@
 
   let timer;
   let prefsAtual = {};
+  let souAAbaEscolhida = false; // só a aba "escolhida" pelo background mostra a bolinha agora
+  const atualizarVisibilidade = () => {
+    host.style.display = (bolinhaPermitida(prefsAtual) && souAAbaEscolhida) ? '' : 'none';
+  };
   const falar = (t) => {
     if (prefsAtual.baloes === false) return; // o usuário desligou os balões de mensagem
     balao.textContent = t;
@@ -158,6 +162,9 @@
     if (!mini.hidden) setTimeout(() => miniInput.focus(), 10);
   }
   function fecharMini() { mini.hidden = true; }
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type === 'CLOSE_FLOATING') { fecharMini(); balao.hidden = true; }
+  });
   bola.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') abrirMini(); };
   document.addEventListener('pointerdown', (e) => {
     if (!mini.hidden && e.composedPath && !e.composedPath().includes(bola) && !e.composedPath().includes(mini)) fecharMini();
@@ -172,14 +179,21 @@
     miniInput.value = '';
     miniInput.disabled = true;
     miniResp.textContent = '🦫 …';
-    chrome.runtime.sendMessage({ type: 'CAPI_ASK_AI', messages: [{ role: 'user', text: texto }] }, (res) => {
+    chrome.runtime.sendMessage({ type: 'CAPI_CHAT_MESSAGE', text: texto }, (res) => {
       miniInput.disabled = false;
       miniInput.focus();
-      if (!res || res.error) { miniResp.textContent = `Não consegui responder (${res?.error || 'erro'}). Abra o chat completo (duplo clique).`; return; }
-      const data = res.data || {};
-      miniResp.textContent = data.reply || '…';
-      (data.actions || []).forEach((a) => {
-        chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args: a.args }, () => {});
+      if (!res || !res.ok) { miniResp.textContent = `Não consegui responder (${res?.error || 'erro'}). Abra o chat completo (duplo clique).`; return; }
+      miniResp.textContent = res.reply || '…';
+      (res.actions || []).forEach((a) => {
+        const args = a.args || {};
+        if (a.name === 'colar_texto_capi') {
+          // Mesma preferência "SADE + descrição" x "só a descrição" escolhida no painel lateral.
+          chrome.storage.local.get('capi_colar_modo', ({ capi_colar_modo }) => {
+            chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args: { ...args, somenteTexto: capi_colar_modo === 'so-texto' } }, () => {});
+          });
+          return;
+        }
+        chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args }, () => {});
       });
     });
   });
@@ -199,21 +213,29 @@
   chrome.storage.local.get(['capi_inbox', 'capi_icon', 'capi_new_version', 'capi_pos', 'capi_falas', 'capi_prefs'], (d) => {
     prefsAtual = d.capi_prefs || {};
     img.src = resolverIcone(d.capi_icon);
-    host.style.display = bolinhaPermitida(prefsAtual) ? '' : 'none';
     document.documentElement.appendChild(host);
+    atualizarVisibilidade(); // provisório — a resposta do background (abaixo) decide de vez
     if (d.capi_new_version) falar(FALAS.update(d.capi_new_version));
     else naoLidas(d.capi_inbox);
     if (d.capi_pos) posicionar(d.capi_pos.x, d.capi_pos.y);
     falarDoSite(d.capi_falas);
   });
   chrome.storage.onChanged.addListener((c) => {
-    if (c.capi_prefs) {
-      prefsAtual = c.capi_prefs.newValue || {};
-      host.style.display = bolinhaPermitida(prefsAtual) ? '' : 'none';
-    }
+    if (c.capi_prefs) { prefsAtual = c.capi_prefs.newValue || {}; atualizarVisibilidade(); }
     if (c.capi_icon) img.src = resolverIcone(c.capi_icon.newValue);
     if (document.visibilityState !== 'visible') return;
     if (c.capi_inbox && (c.capi_inbox.newValue?.length || 0) && c.capi_inbox.newValue[0].id !== c.capi_inbox.oldValue?.[0]?.id) naoLidas(c.capi_inbox.newValue);
     if (c.capi_new_version?.newValue) falar(FALAS.update(c.capi_new_version.newValue));
+  });
+
+  // Só UMA aba por vez mostra a bolinha de verdade — pergunta ao background se é esta aqui,
+  // e ele avisa quando isso mudar (trocou de aba, trocou de janela, etc.).
+  chrome.runtime.sendMessage({ type: 'CAPI_FLOAT_READY' }, (res) => {
+    souAAbaEscolhida = Boolean(res?.mostrar);
+    atualizarVisibilidade();
+  });
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type === 'CAPI_BOLINHA_MOSTRAR') { souAAbaEscolhida = true; atualizarVisibilidade(); }
+    if (msg?.type === 'CAPI_BOLINHA_ESCONDER') { souAAbaEscolhida = false; atualizarVisibilidade(); mini.hidden = true; balao.hidden = true; }
   });
 })();
