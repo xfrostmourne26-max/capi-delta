@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Capi",
-  "version": "3.12.0",
+  "version": "3.13.1",
   "description": "Capi: a capivara assistente que integra o Copycom, o SANA, o SADE, o SISCOP, o Microsoft Teams e os demais sistemas do COPOM.",
   "icons": {
     "16": "icons/capi-icon-default-16.png",
@@ -84,7 +84,6 @@
         "https://teams.live.com/*"
       ],
       "js": [
-        "core.js",
         "teams-news.js"
       ],
       "run_at": "document_idle",

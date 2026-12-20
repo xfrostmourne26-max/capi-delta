@@ -1,7 +1,7 @@
 // Ponte entre as páginas do CopHub e o Capi (roda só nos hosts do hub — ver content_scripts no manifest.json).
 //   página -> window.postMessage({ source:'cophub', id, type, ... })
 //   Capi   -> window.postMessage({ source:'capi-bridge', id, ok, ... })   (ver shared/capi-bridge.js do hub)
-// Tipos aceitos: 'ping' (versão + sistema em uso), 'abrir-teams-chat' ({url}), 'colar-sistema' ({texto, fonte}).
+// Tipos aceitos: 'ping' (versão + sistema em uso), 'identidade' (conta do Teams), 'abrir-teams', 'abrir-teams-chat' ({url}), 'colar-sistema' ({texto, fonte}).
 // O background revalida tudo (remetente = página do hub, link do Teams = /l/chat/...), então esta ponte só repassa.
 (() => {
   if (window !== window.top || window.__capiHubBridge) return;
@@ -12,6 +12,8 @@
 
   const PEDIDOS = {
     ping: () => ({ type: 'HUB_PING' }),
+    identidade: () => ({ type: 'HUB_IDENTIDADE' }),
+    'abrir-teams': () => ({ type: 'HUB_ABRIR_TEAMS' }),
     'abrir-teams-chat': (m) => ({ type: 'HUB_TEAMS_CHAT', url: String(m.url || '') }),
     'colar-sistema': (m) => ({ type: 'HUB_COLAR', texto: String(m.texto || ''), fonte: m.fonte === 'capi' ? 'capi' : 'copycom' })
   };

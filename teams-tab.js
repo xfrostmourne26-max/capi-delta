@@ -60,25 +60,56 @@ async function capiOpenOnce(url) {
 
 // =====================================================================
 // Chat do Teams (pedido do CopHub: "Pedir suporte", "Tenho uma ideia"...).
-// Reaproveita uma aba do Teams que o USUÁRIO já usa. A aba fixada é a que o Capi vigia para avisar de mensagens
-// importantes (teams-news.js) — navegar com ela para um chat pararia esse monitoramento, então ela é poupada:
-// se for a única aba do Teams, abre uma segunda (normal) e passa a reaproveitá-la nas próximas vezes.
+// Ordem de decisão — sempre a mais leve primeiro:
+//   1) já existe uma aba do Teams  -> leva o usuário para ELA (sem abrir outra);
+//   2) não existe                  -> abre o Teams no NAVEGADOR (web), que dá para detectar e reaproveitar;
+//   3) por último                  -> app desktop do Teams (protocolo msteams://).
+// O Chrome NÃO consegue saber se o app desktop está aberto, então o passo 3 só acontece quando o usuário
+// escolhe "Preferir o app do Teams" nas Configurações (capi_teams_modo = 'app') ou quando a web falha.
+// A aba fixada é a que o Capi vigia (teams-news.js): só é usada se for a ÚNICA aba do Teams.
 // =====================================================================
 const CAPI_TEAMS_CHAT_KEY = 'capi_teams_chat_tab_id';
+const CAPI_TEAMS_MODO_KEY = 'capi_teams_modo'; // 'web' (padrão) | 'app'
+
+const capiUrlWeb = (url) => (/[?&]webjoin=/.test(url) ? url : `${url}${url.includes('?') ? '&' : '?'}webjoin=true`); // pula "Abrir no app?"
+const capiUrlApp = (url) => { try { const u = new URL(url); return `msteams://teams.microsoft.com${u.pathname}${u.search}`; } catch (_) { return url; } };
+
+async function capiAbrirNoApp(url) {
+  const tab = await chrome.tabs.create({ url: capiUrlApp(url), active: false }).catch(() => null);
+  if (tab?.id) setTimeout(() => chrome.tabs.remove(tab.id).catch(() => {}), 2500); // sobra uma aba vazia do protocolo
+  return { ok: Boolean(tab), via: 'app' };
+}
 
 function capiTeamsChatTab(url) {
   const run = capiTeamsFila.then(async () => {
     const sess = await chrome.storage.session.get([CAPI_TEAMS_TAB_KEY, CAPI_TEAMS_CHAT_KEY]);
+    const { [CAPI_TEAMS_MODO_KEY]: modo } = await chrome.storage.local.get(CAPI_TEAMS_MODO_KEY);
     const monitorId = sess[CAPI_TEAMS_TAB_KEY];
     const chatId = sess[CAPI_TEAMS_CHAT_KEY];
     const teams = (await chrome.tabs.query({})).filter((t) => capiIsTeams(capiTabUrl(t)) || capiIsLogin(capiTabUrl(t)));
-    let tab = teams.find((t) => t.id === chatId) || teams.find((t) => !t.pinned && t.id !== monitorId && capiIsTeams(capiTabUrl(t)));
-    const reaproveitou = Boolean(tab);
-    if (tab) await chrome.tabs.update(tab.id, { url, active: true });
-    else tab = await chrome.tabs.create({ url, active: true });
-    await chrome.storage.session.set({ [CAPI_TEAMS_CHAT_KEY]: tab.id });
-    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
-    return { ok: true, reaproveitou };
+
+    // 1) aba existente: a do chat > qualquer aba comum > (por último) a fixada que o Capi vigia
+    const tab = teams.find((t) => t.id === chatId) ||
+      teams.find((t) => !t.pinned && t.id !== monitorId && capiIsTeams(capiTabUrl(t))) ||
+      teams.find((t) => capiIsTeams(capiTabUrl(t)));
+    if (tab) {
+      await chrome.tabs.update(tab.id, { url: capiUrlWeb(url), active: true });
+      await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+      await chrome.storage.session.set({ [CAPI_TEAMS_CHAT_KEY]: tab.id });
+      return { ok: true, via: 'aba-existente', reaproveitou: true };
+    }
+
+    // 3) o usuário pediu o app desktop (não dá para detectar se está aberto)
+    if (modo === 'app') return capiAbrirNoApp(url);
+
+    // 2) padrão: Teams no navegador
+    const nova = await chrome.tabs.create({ url: capiUrlWeb(url), active: true }).catch(() => null);
+    if (nova) {
+      await chrome.storage.session.set({ [CAPI_TEAMS_CHAT_KEY]: nova.id });
+      await chrome.windows.update(nova.windowId, { focused: true }).catch(() => {});
+      return { ok: true, via: 'web', reaproveitou: false };
+    }
+    return capiAbrirNoApp(url); // a web não abriu (política da empresa?): último recurso
   });
   capiTeamsFila = run.catch(() => {});
   return run;

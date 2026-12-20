@@ -162,7 +162,6 @@
     <div class="chat-top">
       <button type="button" id="btn-limpar-chat" class="sec sm" title="Limpar esta conversa">🗑️ Limpar chat</button>
     </div>
-    <div id="aviso-acesso" class="act" hidden>⚠ O Capi está com o acesso aos sites limitado. Abra <b>chrome://extensions</b> › Capi › Detalhes e coloque <b>Acesso ao site</b> em <b>Em todos os sites</b>; senão ele não funciona nas páginas do SADE, SISCOP e CopHub.</div>
     <div id="log"></div>
     <details id="sug"><summary>💡 Sugestões</summary><div id="quick">
       <button data-action="open_site" data-site="sade">Abrir SADE</button>
@@ -257,6 +256,18 @@
 
       <div class="card">
         <div class="card-head">
+          <span class="card-title">🌐 Acesso aos sites</span>
+        </div>
+        <div class="prefs-box">
+          <div id="aviso-acesso" class="act" hidden>⚠ O Capi está com o acesso aos sites limitado; sem isso ele não funciona no SADE, SISCOP, CopHub e Teams.
+            <button type="button" id="btn-liberar-acesso" class="sm">✅ Liberar acesso aos sites</button>
+            <div id="aviso-acesso-erro" class="hint" hidden>O Chrome não liberou. Abra <b>chrome://extensions</b> › Capi › Detalhes › <b>Acesso ao site</b> › <b>Em todos os sites</b> (ou peça ao TI para liberar por política).</div></div>
+          <div id="acesso-ok" class="hint" hidden>✅ O Capi tem acesso a todos os sites.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
           <span class="card-title">🧩 Painel de colar (clique único na bolinha/ícone)</span>
         </div>
         <div class="prefs-box">
@@ -279,6 +290,18 @@
               <option value="siscop">Sempre o SISCOP</option>
             </select>
           </label>
+          <label class="prefs-linha">
+            <span>Suporte / Teams: se não houver aba do Teams aberta</span>
+            <select id="pref-teams-modo">
+              <option value="web">Abrir o Teams no navegador</option>
+              <option value="app">Abrir o app do Teams (desktop)</option>
+            </select>
+          </label>
+          <label class="prefs-linha">
+            <span>Meu e-mail do Teams (só se o Capi não me reconhecer sozinho)</span>
+            <input id="pref-meu-email" type="email" placeholder="nome@empresa.com" autocomplete="off">
+          </label>
+          <p class="hint" id="meu-email-info"></p>
           <p class="hint">Os botões podem ser arrastados na própria tela (pela barrinha "⠿ mover") e redimensionados com − / + ou Ctrl + roda do mouse.
             <button type="button" id="btn-quickbar-reset" class="sec sm">⟲ Posição e tamanho padrão</button></p>
         </div>

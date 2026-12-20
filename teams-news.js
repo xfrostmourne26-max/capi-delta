@@ -4,6 +4,15 @@
   if (window !== window.top || window.__capiTeamsNews) return;
   window.__capiTeamsNews = true;
 
+  // Quem está logado no Teams Web: ver capiLerIdentidadeTeams() em core.js (também usada pelo background sob demanda).
+  function salvarIdentidade() {
+    const u = capiLerIdentidadeTeams();
+    if (u) chrome.storage.local.set({ capi_identidade: u });
+  }
+  // O Teams demora a gravar o login: tenta algumas vezes no começo e depois a cada 10 min.
+  [3000, 8000, 20000, 45000].forEach((ms) => setTimeout(salvarIdentidade, ms));
+  setInterval(salvarIdentidade, 10 * 60 * 1000);
+
   const C = CAPI_CONFIG.TEAMS_NEWS;
   const IMPORTANT_SOURCES_KEY = 'capi_important_sources';
   const LAST_N = 3;

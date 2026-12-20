@@ -94,7 +94,7 @@ const CAPI_CONFIG = {
     {
       id: 'suporte_ti',
       keywords: ['suporte', 'chamado', 'problema no sistema'],
-      answer: 'Vou abrir o seu Teams no chat com o suporte (Luis Murilo Castilho). Se for dúvida simples, olhe antes as dúvidas frequentes em cophub.vercel.app/suporte 🦫',
+      answer: 'Posso te levar ao chat do Teams com o suporte (Luis Murilo Castilho). Se for dúvida simples, olhe antes as dúvidas frequentes em cophub.vercel.app/suporte 🦫',
       action: { name: 'open_teams_chat', args: { tipo: 'suporte' } }
     },
     {
@@ -359,10 +359,10 @@ Ações disponíveis:
 - paste_to_sade {}: abre o painel rápido de colar (botões SADE e COPYCOM) — funciona no SADE e no SISCOP, o Capi descobre sozinho qual o operador usa.
 - open_bind_panel {}: abre o painel de vincular campos e atalhos.
 - check_update {}: verifica/instala atualização da extensão.
-- search_SANA {query}: procura por naturezas, alinhamentos ou fichas no SANA — a enciclopédia interna da polícia (abre a aba sozinho se precisar). Use esta ação SEMPRE que o operador fizer uma pergunta de procedimento, dúvida sobre uma natureza ou "como proceder em X", mesmo sem ele dizer a palavra "pesquisar". Monte o {query} combinando TODO o assunto da conversa até aqui, não só a última frase curta do operador — se ele disse "uniformes" e depois só "orientações", busque "orientações uniforme", não "orientações" sozinho. Se a primeira busca não achar nada, tente de novo com outras palavras-chave do mesmo assunto antes de desistir. Se o resultado trouxer um link, inclua-o na sua resposta para o operador poder abrir direto.
+- search_SANA {query}: procura por naturezas, alinhamentos ou fichas no SANA — a enciclopédia interna da polícia (abre a aba sozinho se precisar). Use esta ação SEMPRE que o operador fizer uma pergunta de procedimento, dúvida sobre uma natureza ou "como proceder em X", mesmo sem ele dizer a palavra "pesquisar". Monte o {query} combinando TODO o assunto da conversa até aqui, não só a última frase curta do operador — se ele disse "uniformes" e depois só "orientações", busque "orientações uniforme", não "orientações" sozinho. Se a primeira busca não achar nada, tente de novo com outras palavras-chave do mesmo assunto antes de desistir. O resultado da busca, com os links clicáveis, aparece sozinho logo abaixo da sua resposta: NÃO repita links, NÃO chame open_site junto e responda só com uma frase curta (ex.: "Procurando no SANA...").
 - search_copycom {query}: procura no Copycom categorias E opções dentro das categorias (ex.: "colisão").
 - open_copycom {categoria}: abre o Copycom já na categoria pedida.
-- open_teams_chat {tipo, mensagem}: abre o chat do Teams com o responsável pelo suporte (Luis Murilo Castilho). tipo: "suporte" (algo não funciona), "ideia" (sugestão de melhoria) ou "duvida" (dúvida que você não consegue resolver). {mensagem} é opcional e fica pré-escrita no chat.
+- open_teams_chat {tipo, mensagem}: abre o chat do Teams com o responsável pelo suporte (Luis Murilo Castilho). tipo: "suporte" (algo não funciona), "ideia" (sugestão de melhoria) ou "duvida" (dúvida que você não consegue resolver). {mensagem} é opcional e fica pré-escrita no chat. USE esta ação quando o operador pedir ajuda ou suporte humano, ou quando você tentou e não consegue resolver (erro, algo que você não sabe responder): diga em uma frase que pode chamar o suporte (o painel pergunta ao operador se ele quer ir antes de abrir o Teams) e coloque em {mensagem} um resumo curto do problema.
 - copycom_gerar {situacao}: o Capi escolhe a categoria no Copycom, preenche as opções e devolve o texto padronizado da ocorrência. Use quando o operador pedir para gerar/montar o texto "do Copycom" (ou "pelo Copycom"). {situacao} = TODO o relato do operador até aqui. Não confunda com a descrição livre escrita por você (regras mais abaixo): só use copycom_gerar quando ele falar em Copycom/categoria padronizada.
 - list_alinhamentos {limite}: lista os alinhamentos gerais mais recentes do SANA (padrão 5).
 - post_alinhamento {titulo, texto, fixado}: publica um alinhamento geral no SANA. O operador SEMPRE confirma na tela antes de publicar — nunca diga que já publicou, diga que está pedindo a confirmação. Só use quando ele pedir explicitamente para publicar/postar/criar um alinhamento e já tiver dado (ou você já tiver redigido com ele) título e texto.
@@ -559,8 +559,68 @@ async function capiCallDirectGemini(settings, messages, sites, hasCopycomText) {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Conta do Teams Web (quem está logado) — melhor esforço              */
+/* ------------------------------------------------------------------ */
+// AUTO-CONTIDA de propósito: o background a injeta nas abas do Teams com chrome.scripting.executeScript({ func }),
+// que serializa só o corpo da função (nada de variáveis externas aqui dentro).
+// Lê o cache de login do próprio Teams (local e session storage). Não é validado pela Microsoft.
+function capiLerIdentidadeTeams() {
+  const dec = (jwt) => {
+    try {
+      const b = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      return JSON.parse(decodeURIComponent(escape(atob(b + '==='.slice((b.length + 3) % 4)))));
+    } catch (_) { return null; }
+  };
+  const ehEmail = (s) => /^[^@\s#]+@[^@\s]+\.[^@\s]+$/.test(s);
+  const candidatos = [];
+  const add = (email, name, peso, exp) => {
+    email = String(email || '').trim().toLowerCase();
+    if (!ehEmail(email)) return;
+    candidatos.push({ email, name: String(name || '').trim(), peso, exp: Number(exp) || 0 });
+  };
+  const daClaims = (c, peso) => {
+    if (!c || typeof c !== 'object') return;
+    add(c.preferred_username || c.upn || c.email || c.unique_name, c.name, peso, c.exp);
+  };
+  const reJwt = /eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g;
+
+  for (const store of [globalThis.localStorage, globalThis.sessionStorage]) {
+    if (!store) continue;
+    let n = 0;
+    try { n = store.length; } catch (_) { continue; }
+    for (let i = 0; i < n; i++) {
+      let k, raw;
+      try { k = store.key(i); raw = store.getItem(k); } catch (_) { continue; }
+      if (!k || !raw || raw.length > 400000) continue;
+
+      // 1) Entradas do MSAL em JSON (id token / conta). Se o Teams criptografar, "secret"/"username" não existem: cai no 2.
+      if (raw[0] === '{') {
+        let v = null;
+        try { v = JSON.parse(raw); } catch (_) {}
+        if (v && typeof v === 'object') {
+          if (typeof v.secret === 'string' && v.secret.startsWith('eyJ') && /idtoken/i.test(String(v.credentialType || k))) daClaims(dec(v.secret), 3);
+          else if (typeof v.username === 'string' && (v.homeAccountId || v.localAccountId || v.environment)) add(v.username, v.name, 1);
+        }
+      }
+      // 2) Qualquer JWT guardado (tokens do Teams/Graph trazem upn / preferred_username / unique_name).
+      if (raw.includes('eyJ')) {
+        const achados = raw.match(reJwt);
+        if (achados) for (const j of achados.slice(0, 4)) daClaims(dec(j), 2);
+      }
+    }
+  }
+  if (!candidatos.length) return null;
+  candidatos.sort((a, b) => b.peso - a.peso || b.exp - a.exp);
+  const m = candidatos[0];
+  return { email: m.email, name: (m.name || m.email.split('@')[0]).slice(0, 120), ts: Date.now() };
+}
+
 async function capiCallServerGemini(settings, messages, sites, hasCopycomText) {
   const serverUrl = settings.serverUrl || CAPI_DEFAULT_SERVER_URL;
+  // Quem está falando (conta do Teams): o servidor usa isso, com o cadastro da equipe, para personalizar a resposta.
+  const { capi_identidade: auto, capi_identidade_manual: manual } = await chrome.storage.local.get(['capi_identidade', 'capi_identidade_manual']);
+  const eu = manual?.email ? manual : auto?.email ? auto : null;
   let res;
   try {
     res = await fetch(serverUrl, {
@@ -569,7 +629,8 @@ async function capiCallServerGemini(settings, messages, sites, hasCopycomText) {
       body: JSON.stringify({
         messages: messages.slice(-12),
         sites,
-        hasCopycomText: Boolean(hasCopycomText)
+        hasCopycomText: Boolean(hasCopycomText),
+        usuario: eu ? { email: eu.email, name: eu.name } : undefined
       })
     });
   } catch (_) {

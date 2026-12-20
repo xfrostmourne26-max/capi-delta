@@ -2,6 +2,49 @@
 
 Assistente (chat + atalhos + colagem) que liga o **SADE**, o **SISCOP**, o **Copycom**, o **SANA** e o **Microsoft Teams**.
 
+## Novidades da v3.13.1
+
+- **Alt+Shift+Q** volta a abrir *e fechar* o painel lateral: o painel reconecta ao background sempre que ele "dorme" (antes o Capi esquecia que o painel estava aberto e só tentava abrir de novo), o atalho age só na janela atual e a página de opções (aberta numa aba) não é mais confundida com o painel.
+- **Chat limpo**: o aviso de acesso aos sites e o botão *Liberar acesso aos sites* saíram do chat e foram para *Configurações › Acesso aos sites*.
+- **Quem é você (login do CopHub)**: a conta do Teams agora é lida de local/session storage, de tokens e do cache do MSAL, e o Capi consulta as abas do Teams já abertas na hora do pedido (não depende mais de a aba ter sido aberta depois de instalar o Capi). O CopHub mostra o motivo real quando falha (Capi ausente, Teams fechado, domínio não autorizado).
+
+## Novidades da v3.13.0
+
+- **Bolinha segue o usuário**: aparece só na aba que você está vendo, na janela em foco, e reaparece ao trocar de
+  aba/janela (o background não guarda mais estado, então não "perde" a bolinha quando o Chrome pausa a extensão).
+- **Duplo clique** na bolinha abre o chat completo (usa o clique do navegador, não mais contagem de tempo).
+- **Mais sites com fala** (`cophub/capi-falas.json`: tiktok, reddit, geoguessr e clones, instagram, Banda B...). Cada
+  site aceita uma lista de falas (sorteia uma). Nesses sites a bolinha aparece mesmo no modo "só sites da polícia".
+  Edite o JSON no CopHub e publique: não precisa atualizar a extensão.
+- **Alinhamentos/buscas no SANA**: se o Capi precisar abrir o SANA só para consultar, abre em segundo plano e **fecha
+  sozinho**; os links vêm no resultado (a IA não repete mais link nem chama `open_site` junto).
+- **Quem é você / quem é fulano**: o Capi lê a conta do Teams Web (melhor esforço) e o servidor usa o cadastro da equipe
+  (`cophub/api/_equipe.js`) para responder "quem é...?". Se não reconhecer, digite o e-mail em
+  *Configurações › Meu e-mail do Teams*.
+- **Ajuda/suporte**: se o Capi não resolver, ele chama `open_teams_chat` com um resumo do problema (mesma lógica do
+  botão "Pedir suporte" do CopHub).
+- O login do CopHub pelo Teams (`teams-auth.js`) agora tem o que faltava: `perguntarIdentidadeAoCapi`, `abrirTeams` e
+  `AUTH_ENDPOINT`.
+
+## Novidades da v3.12.1
+
+- **Suporte / ideia / dúvida (Teams)**: leva para uma aba do Teams **que já esteja aberta**; sem nenhuma, abre o Teams
+  **no navegador**; o app desktop só quando você escolhe *Configurações › Suporte / Teams › Abrir o app do Teams*
+  (ou se o navegador não conseguir abrir a web). O Chrome não consegue saber se o app desktop está aberto.
+  A aba fixada que o Capi vigia só é usada se for a única do Teams.
+- **Acesso aos sites**: o aviso agora tem o botão **Liberar acesso aos sites** (um clique + confirmação do Chrome).
+  Para a empresa deixar isso pronto na instalação, use a política `ExtensionSettings` (ver abaixo).
+- **Alt+Shift+Q** (e o atalho que você configurou) alterna o painel em qualquer site, inclusive Teams; a
+  **bolinha** também aparece nos sites do Teams no modo "só sites da polícia".
+
+### Acesso a todos os sites por padrão (TI)
+
+Uma extensão não consegue se dar essa permissão sozinha; só o Chrome/TI. Política (GPO/Intune), trocando o ID:
+
+```json
+{ "ExtensionSettings": { "<ID_DO_CAPI>": { "installation_mode": "normal_installed", "runtime_allowed_hosts": ["*://*/*"] } } }
+```
+
 ## Novidades da v3.12.0
 
 - **SADE e SISCOP**: os dois botões de colar agora se chamam **SADE** (só os dados do sistema) e **COPYCOM**

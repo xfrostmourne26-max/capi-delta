@@ -13,6 +13,29 @@
 // - Oculta por padrão numa instalação nova; o usuário ativa em Preferências,
 //   no painel lateral.
 // ============================================================================
+// Atalho do chat (padrão Alt+Shift+Q) em QUALQUER site, inclusive os que "engolem" teclas (Microsoft Teams):
+// escuta na janela, na fase de captura (antes dos atalhos da própria página) e em todos os frames.
+(() => {
+  if (window.__capiHotkeyChat) return;
+  window.__capiHotkeyChat = true;
+  let binding = null;
+  const carregar = () => CapiShortcuts.loadShortcuts().then((m) => { binding = m.toggleAssistant; });
+  carregar();
+  chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c[CapiShortcuts.STORAGE_KEY]) carregar(); });
+  window.addEventListener('keydown', (e) => {
+    if (!binding || e.repeat || !CapiShortcuts.matchesEvent(e, binding)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    chrome.runtime.sendMessage({ type: 'TOGGLE_SIDEPANEL' }, (res) => {
+      void chrome.runtime.lastError;
+      if (res?.ok) return;
+      // O Chrome recusou o painel nativo (ex.: janela de app/PWA): usa o chat flutuante da página.
+      if (window === window.top) globalThis.capiToggle?.();
+      else window.top.postMessage({ __capiShortcutAction: 'toggleAssistant' }, '*');
+    });
+  }, true);
+})();
+
 (() => {
   if (window !== window.top || window.__capiFloat) return;
   window.__capiFloat = true;
@@ -85,10 +108,11 @@
 
   // 'sempre' | 'policia' (só nos sites do CopHub/Copycom/SANA, SADE e SISCOP) | 'nunca' (padrão).
   function bolinhaPermitida(prefs) {
-    const modo = prefs?.bolinha || 'nunca'; // instalação nova = invisível até o usuário ativar
+    const modo = prefs?.bolinha || 'sempre'; // instalação nova = invisível até o usuário ativar
     if (modo === 'nunca') return false;
     if (modo === 'sempre') return true;
-    const policiais = new Set([...(CAPI_CONFIG.HUB_HOSTS || []), ...sistemasHosts]);
+    if (falaDoSite()) return true; // sites que têm fala da Capi (agar.io, tiktok, reddit...) também mostram a bolinha
+    const policiais = new Set([...(CAPI_CONFIG.HUB_HOSTS || []), ...sistemasHosts, 'teams.microsoft.com', 'teams.cloud.microsoft', 'teams.live.com']);
     try {
       const sadeHost = CAPI_CONFIG.SITES?.sade?.url ? new URL(CAPI_CONFIG.SITES.sade.url).hostname : '';
       if (sadeHost) policiais.add(sadeHost);
@@ -122,27 +146,43 @@
 
   // Clique único x duplo clique: o Chrome não distingue isso sozinho pra nós aqui —
   // esperamos uma janela curta pra ver se chega um segundo clique.
-  let ultimoClique = 0;
   let timerClique = null;
   const JANELA_DUPLO_CLIQUE = 320;
 
   bola.onpointerup = () => {
     arrasto = null;
     const r = bola.getBoundingClientRect();
-    if (moveu) { chrome.storage.local.set({ capi_pos: { x: r.left, y: r.top } }); return; }
+    if (moveu) chrome.storage.local.set({ capi_pos: { x: r.left, y: r.top } });
+  };
 
-    const agora = Date.now();
-    if (agora - ultimoClique < JANELA_DUPLO_CLIQUE) {
-      clearTimeout(timerClique);
-      ultimoClique = 0;
-      fecharMini();
-      balao.hidden = true;
-      globalThis.capiToggle?.(); // duplo clique: painel lateral completo
-    } else {
-      ultimoClique = agora;
-      clearTimeout(timerClique);
-      timerClique = setTimeout(() => { ultimoClique = 0; abrirMini(); }, JANELA_DUPLO_CLIQUE);
-    }
+  // Usa o "click" do navegador (e.detail = 1º, 2º clique...) em vez de medir tempo no pointerup:
+  // é bem mais confiável com setPointerCapture e em páginas pesadas.
+  // Antes de levar o operador ao Teams (suporte), pergunta se ele quer ir.
+  function perguntarSuporte(a) {
+    const box = document.createElement('div');
+    box.style.cssText = 'margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+    const q = document.createElement('span');
+    q.textContent = 'Quer que eu te leve para o chat de suporte no Teams?';
+    const mk = (txt, fn) => { const b = document.createElement('button'); b.textContent = txt; b.style.cssText = 'cursor:pointer;padding:3px 10px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit'; b.onclick = fn; return b; };
+    const sim = mk('Sim', () => { box.remove(); chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args: { ...(a.args || {}), confirmado: true } }, () => void chrome.runtime.lastError); });
+    const nao = mk('Agora não', () => box.remove());
+    box.append(q, sim, nao);
+    miniResp.append(box);
+  }
+
+  function abrirChatCompleto() {
+    fecharMini();
+    balao.hidden = true;
+    chrome.runtime.sendMessage({ type: 'TOGGLE_SIDEPANEL' }, (res) => {
+      void chrome.runtime.lastError;
+      if (!res?.ok) globalThis.capiToggle?.(); // painel nativo recusou: chat flutuante da própria página
+    });
+  }
+  bola.onclick = (e) => {
+    if (moveu) { moveu = false; return; } // foi um arrasto, não um clique
+    clearTimeout(timerClique);
+    if (e.detail >= 2) { abrirChatCompleto(); return; } // duplo clique: chat completo
+    timerClique = setTimeout(abrirMini, JANELA_DUPLO_CLIQUE); // clique único: mini-chat
   };
   bola.onpointercancel = () => { arrasto = null; };
   bola.ondragstart = (e) => e.preventDefault();
@@ -186,7 +226,10 @@
         }
         chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args }, (r) => {
           // Ações que mexem em dados (ex.: publicar no SANA) só rodam com o "Sim" no chat completo.
-          if (r && r.precisaConfirmar) miniResp.textContent += `\n\n⚠ ${r.error}`;
+          if (r && r.precisaConfirmar) {
+            if (a.name === 'open_teams_chat') { perguntarSuporte(a); return; }
+            miniResp.textContent += `\n\n⚠ ${r.error} Abra o chat completo (duplo clique na Capi).`;
+          }
           else if (r && r.ok === false && r.error) miniResp.textContent += `\n\n⚠ ${r.error}`;
           else if (r && r.ok && r.note) miniResp.textContent += `\n\n${r.note}`;
         });
@@ -194,12 +237,22 @@
     });
   });
 
-  const falarDoSite = (falas) => {
+  // Falas por site publicadas no CopHub (capi-falas.json). Valor = texto ou lista de textos (sorteia uma).
+  let falasAtual = null;
+  let jaFalouSite = false;
+  function falaDoSite(falas = falasAtual) {
     const sites = falas?.sites || {};
     const h = location.hostname.replace(/^www\./, '');
     const dom = Object.keys(sites).find((d) => h === d || h.endsWith(`.${d}`));
-    if (dom) falar(sites[dom]);
-  };
+    if (!dom) return null;
+    const v = sites[dom];
+    return Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v;
+  }
+  function tentarFalarDoSite() {
+    if (jaFalouSite || !souAAbaEscolhida || !bolinhaPermitida(prefsAtual)) return;
+    const t = falaDoSite();
+    if (t) { jaFalouSite = true; falar(t); }
+  }
   balao.onclick = abrirMini;
 
   const naoLidas = (inbox = []) => {
@@ -208,6 +261,7 @@
   };
   chrome.storage.local.get(['capi_inbox', 'capi_icon', 'capi_new_version', 'capi_pos', 'capi_falas', 'capi_prefs', 'capi_sistemas'], (d) => {
     sistemasHosts = Object.keys(d.capi_sistemas || {});
+    falasAtual = d.capi_falas || null;
     prefsAtual = d.capi_prefs || {};
     img.src = resolverIcone(d.capi_icon);
     document.documentElement.appendChild(host);
@@ -215,24 +269,36 @@
     if (d.capi_new_version) falar(FALAS.update(d.capi_new_version));
     else naoLidas(d.capi_inbox);
     if (d.capi_pos) posicionar(d.capi_pos.x, d.capi_pos.y);
-    falarDoSite(d.capi_falas);
+    tentarFalarDoSite();
   });
   chrome.storage.onChanged.addListener((c) => {
     if (c.capi_prefs) { prefsAtual = c.capi_prefs.newValue || {}; atualizarVisibilidade(); }
+    if (c.capi_falas) { falasAtual = c.capi_falas.newValue || null; atualizarVisibilidade(); tentarFalarDoSite(); }
     if (c.capi_icon) img.src = resolverIcone(c.capi_icon.newValue);
     if (document.visibilityState !== 'visible') return;
     if (c.capi_inbox && (c.capi_inbox.newValue?.length || 0) && c.capi_inbox.newValue[0].id !== c.capi_inbox.oldValue?.[0]?.id) naoLidas(c.capi_inbox.newValue);
     if (c.capi_new_version?.newValue) falar(FALAS.update(c.capi_new_version.newValue));
   });
 
-  // Só UMA aba por vez mostra a bolinha de verdade — pergunta ao background se é esta aqui,
-  // e ele avisa quando isso mudar (trocou de aba, trocou de janela, etc.).
-  chrome.runtime.sendMessage({ type: 'CAPI_FLOAT_READY' }, (res) => {
-    souAAbaEscolhida = Boolean(res?.mostrar);
-    atualizarVisibilidade();
-  });
+  // A bolinha SEGUE o usuário: só aparece na aba que ele está vendo, na janela em foco. O background decide
+  // (sem guardar estado, então nada se perde quando o service worker dorme) e é perguntado sempre que
+  // esta aba carrega, volta a ficar visível ou ganha o foco; ele também avisa quando o usuário troca de aba/janela.
+  function perguntarSeSouEu() {
+    if (document.visibilityState !== 'visible') { souAAbaEscolhida = false; atualizarVisibilidade(); return; }
+    try {
+      chrome.runtime.sendMessage({ type: 'CAPI_FLOAT_READY' }, (res) => {
+        void chrome.runtime.lastError;
+        souAAbaEscolhida = Boolean(res?.mostrar);
+        atualizarVisibilidade();
+        tentarFalarDoSite();
+      });
+    } catch (_) {} // extensão recarregada: esta página é "órfã" até o F5
+  }
+  perguntarSeSouEu();
+  document.addEventListener('visibilitychange', perguntarSeSouEu);
+  window.addEventListener('focus', perguntarSeSouEu);
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type === 'CAPI_BOLINHA_MOSTRAR') { souAAbaEscolhida = true; atualizarVisibilidade(); }
+    if (msg?.type === 'CAPI_BOLINHA_MOSTRAR') { souAAbaEscolhida = document.visibilityState === 'visible'; atualizarVisibilidade(); tentarFalarDoSite(); }
     if (msg?.type === 'CAPI_BOLINHA_ESCONDER') { souAAbaEscolhida = false; atualizarVisibilidade(); mini.hidden = true; balao.hidden = true; }
   });
 })();

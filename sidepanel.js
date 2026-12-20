@@ -44,15 +44,37 @@ document.getElementById('ver').textContent = `v${chrome.runtime.getManifest().ve
 /* ------------------------------------------------------------------ */
 
 let capiWindowId = null;
-const bgPort = chrome.runtime.connect({ name: 'capi-sidepanel' });
-chrome.windows.getCurrent((win) => {
-  if (win?.id) {
-    capiWindowId = win.id;
-    bgPort.postMessage({ type: 'SIDEPANEL_READY', windowId: win.id });
+let bgPort = null;
+// O background (service worker) é desligado pelo Chrome quando fica ocioso e, ao acordar, esquece quais painéis estão
+// abertos: sem reconectar, o atalho nunca mais conseguia FECHAR o painel (só tentava abrir de novo). Por isso a porta
+// é refeita sempre que cai.
+function capiConectarBackground() {
+  try {
+    bgPort = chrome.runtime.connect({ name: 'capi-sidepanel' });
+  } catch (_) {
+    setTimeout(capiConectarBackground, 1000);
+    return;
   }
-});
-bgPort.onMessage.addListener((msg) => {
-  if (msg?.type === 'CLOSE_SIDEPANEL') window.close();
+  if (capiWindowId !== null) bgPort.postMessage({ type: 'SIDEPANEL_READY', windowId: capiWindowId });
+  bgPort.onMessage.addListener((msg) => {
+    if (msg?.type === 'CLOSE_SIDEPANEL') window.close();
+  });
+  bgPort.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
+    bgPort = null;
+    setTimeout(capiConectarBackground, 300);
+  });
+}
+// Esta mesma página também é a "página de opções" (abre numa aba): aí NÃO é o painel lateral e não pode ser
+// registrada/fechada pelo atalho. Em painel lateral, chrome.tabs.getCurrent() devolve undefined.
+chrome.tabs.getCurrent((tab) => {
+  void chrome.runtime.lastError;
+  if (tab) return;
+  chrome.windows.getCurrent((win) => {
+    if (!win?.id) return;
+    capiWindowId = win.id;
+    capiConectarBackground();
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -72,7 +94,7 @@ document.querySelectorAll('nav.tabs button').forEach((btn) => {
 /* ------------------------------------------------------------------ */
 
 // Ações que alteram dados de verdade pedem um "Sim" aqui antes (o background também exige o `confirmado`).
-const NEEDS_CONFIRM = new Set(['post_alinhamento']);
+const NEEDS_CONFIRM = new Set(['post_alinhamento', 'open_teams_chat']);
 
 const URL_RE = /https?:\/\/[^\s<>"]+/g;
 
@@ -142,6 +164,9 @@ function addAction(a) {
     const t = a.args || {};
     label.style.whiteSpace = 'pre-wrap';
     label.textContent = `Publicar este alinhamento geral no SANA${t.fixado ? ' (fixado)' : ''}?\n\n📌 ${t.titulo || '(sem título)'}\n\n${t.texto || '(sem texto)'}\n\n`;
+  } else if (a.name === 'open_teams_chat') {
+    label.style.whiteSpace = 'pre-wrap';
+    label.textContent = `Quer que eu te leve para o chat de suporte no Teams?${a.args?.mensagem ? `\n\nVou deixar escrito: "${a.args.mensagem}"` : ''}\n\n`;
   } else {
     label.innerHTML = `Posso executar <code></code>?`;
     label.querySelector('code').textContent = `${a.name}${a.args ? ' ' + JSON.stringify(a.args) : ''}`;
@@ -551,7 +576,7 @@ document.querySelectorAll('[data-painel]').forEach((b) => b.addEventListener('cl
 const prefBolinha = document.getElementById('pref-bolinha');
 const prefBaloes = document.getElementById('pref-baloes');
 chrome.storage.local.get('capi_prefs', ({ capi_prefs }) => {
-  prefBolinha.value = capi_prefs?.bolinha || 'nunca';
+  prefBolinha.value = capi_prefs?.bolinha || 'sempre';
   prefBaloes.checked = capi_prefs?.baloes !== false;
 });
 function salvarPrefsCapi() {
@@ -573,10 +598,14 @@ prefQuickbarDir.addEventListener('change', () => {
 // Tamanho dos botões de colar + sistema preferido + aviso de acesso aos sites.
 const prefEscala = document.getElementById('pref-quickbar-escala');
 const prefSistema = document.getElementById('pref-sistema');
+function mostrarAcesso(limitado) {
+  document.getElementById('aviso-acesso').hidden = !limitado;
+  document.getElementById('acesso-ok').hidden = Boolean(limitado);
+}
 chrome.storage.local.get(['capi_quickbar_ui', 'capi_sistema_pref', 'capi_acesso_limitado'], (r) => {
   prefEscala.value = Math.round((r.capi_quickbar_ui?.scale || 1) * 100);
   prefSistema.value = r.capi_sistema_pref || 'auto';
-  document.getElementById('aviso-acesso').hidden = !r.capi_acesso_limitado;
+  mostrarAcesso(Boolean(r.capi_acesso_limitado));
 });
 prefEscala.addEventListener('input', () => {
   chrome.storage.local.get('capi_quickbar_ui', ({ capi_quickbar_ui }) => {
@@ -584,13 +613,62 @@ prefEscala.addEventListener('input', () => {
   });
 });
 prefSistema.addEventListener('change', () => chrome.storage.local.set({ capi_sistema_pref: prefSistema.value }));
+
+// Teams: sem aba aberta, abre no navegador (padrão) ou no app desktop.
+const prefTeamsModo = document.getElementById('pref-teams-modo');
+chrome.storage.local.get('capi_teams_modo', ({ capi_teams_modo }) => { prefTeamsModo.value = capi_teams_modo === 'app' ? 'app' : 'web'; });
+prefTeamsModo.addEventListener('change', () => chrome.storage.local.set({ capi_teams_modo: prefTeamsModo.value }));
+
+// Quem sou eu: o Capi lê a conta do Teams Web; se não conseguir, vale o e-mail digitado aqui.
+const prefMeuEmail = document.getElementById('pref-meu-email');
+const infoEmail = document.getElementById('meu-email-info');
+function mostrarIdentidade(r) {
+  prefMeuEmail.value = r.capi_identidade_manual?.email || '';
+  infoEmail.textContent = r.capi_identidade?.email
+    ? `Reconhecido pelo Teams: ${r.capi_identidade.name || ''} <${r.capi_identidade.email}>`
+    : 'Ainda não reconheci sua conta: abra o Microsoft Teams (web) numa aba ou digite o e-mail acima.';
+}
+chrome.storage.local.get(['capi_identidade', 'capi_identidade_manual'], mostrarIdentidade);
+prefMeuEmail.addEventListener('change', () => {
+  const email = prefMeuEmail.value.trim().toLowerCase();
+  if (!email) { chrome.storage.local.remove('capi_identidade_manual'); return; }
+  chrome.storage.local.get('capi_identidade', ({ capi_identidade }) => {
+    const nome = capi_identidade?.email === email ? capi_identidade.name : email.split('@')[0];
+    chrome.storage.local.set({ capi_identidade_manual: { email, name: nome } });
+  });
+});
+
+// O aviso só aparece se o Chrome REALMENTE limitar o acesso (checa http/https; '<all_urls>' incluiria file:// e erraria).
+const avisoAcesso = document.getElementById('aviso-acesso');
+function checarAcesso() {
+  chrome.permissions.contains({ origins: ['http://*/*', 'https://*/*'] }, (ok) => {
+    void chrome.runtime.lastError;
+    mostrarAcesso(!ok);
+    chrome.storage.local.set({ capi_acesso_limitado: !ok });
+  });
+}
+checarAcesso();
+chrome.permissions.onAdded.addListener(checarAcesso);
+chrome.permissions.onRemoved.addListener(checarAcesso);
+
+// Libera "Em todos os sites" com UM clique (o Chrome mostra a confirmação dele; precisa ser clique do usuário).
+document.getElementById('btn-liberar-acesso').addEventListener('click', async () => {
+  const erro = document.getElementById('aviso-acesso-erro');
+  let ok = false;
+  try { ok = await chrome.permissions.request({ origins: ['http://*/*', 'https://*/*'] }); } catch (_) {}
+  erro.hidden = ok;
+  if (ok) {
+    chrome.storage.local.set({ capi_acesso_limitado: false });
+    chrome.runtime.sendMessage({ type: 'CAPI_REINJETAR' }, () => void chrome.runtime.lastError);
+  }
+});
 document.getElementById('btn-quickbar-reset').addEventListener('click', () => {
   chrome.storage.local.set({ capi_quickbar_ui: { x: null, y: null, scale: 1 } });
   prefEscala.value = 100;
 });
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area !== 'local') return;
-  if (ch.capi_acesso_limitado) document.getElementById('aviso-acesso').hidden = !ch.capi_acesso_limitado.newValue;
+  if (ch.capi_acesso_limitado) mostrarAcesso(Boolean(ch.capi_acesso_limitado.newValue));
   if (ch.capi_quickbar_ui) prefEscala.value = Math.round((ch.capi_quickbar_ui.newValue?.scale || 1) * 100);
 });
 

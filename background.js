@@ -196,7 +196,7 @@ async function ensureContentScriptReady(tabId) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!abaScriptavel(tab)) return false;
 
-  const files = ['core.js', 'content.js'];
+  const files = ['core.js', 'content.js', 'floating.js']; // floating.js = bolinha + atalho do chat
   try {
     await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
   } catch (_) {
@@ -242,6 +242,16 @@ async function abaRelevante(tab, mapaSistemas) {
   try { host = new URL(tab.url).hostname; } catch (_) { return false; }
   return CAPI_CONFIG.HUB_HOSTS.includes(host) || Boolean(sistemaPorUrl(tab.url, tab.title) || mapaSistemas[host]);
 }
+
+// Ao instalar/atualizar (ou ao liberar o acesso aos sites) o Chrome NÃO injeta os scripts nas abas que já estavam abertas:
+// sem isto a bolinha só aparecia depois de recarregar a aba (ou de abrir o CopHub). Aqui preparamos TODAS as abas.
+async function prepararTodasAsAbas() {
+  for (const tab of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })) {
+    if (tab.id && abaScriptavel(tab)) await ensureContentScriptReady(tab.id).catch(() => {});
+  }
+  capiRecalcularBolinha();
+}
+chrome.permissions.onAdded.addListener(() => { verificarAcessoAosSites().then(prepararTodasAsAbas); });
 
 async function triggerAutoBindOnAllTabs() {
   const { [SISTEMAS_KEY]: mapa = {} } = await chrome.storage.local.get(SISTEMAS_KEY);
@@ -338,9 +348,11 @@ async function irParaSistema(fonte, origemTabId, texto) {
 }
 
 /* Acesso aos sites: se o usuário limitou o Capi a "ao clicar", nem o content script roda nas páginas. */
+// NÃO checar '<all_urls>': esse padrão inclui file:// e ftp://, que a extensão nunca tem => falso aviso de acesso limitado.
+const CAPI_ORIGENS_WEB = ['http://*/*', 'https://*/*'];
 async function verificarAcessoAosSites() {
   let ok = true;
-  try { ok = await chrome.permissions.contains({ origins: ['<all_urls>'] }); } catch (_) {}
+  try { ok = await chrome.permissions.contains({ origins: CAPI_ORIGENS_WEB }); } catch (_) {}
   const { capi_acesso_limitado: antes } = await chrome.storage.local.get('capi_acesso_limitado');
   await chrome.storage.local.set({ capi_acesso_limitado: !ok });
   if (!ok && antes !== true) {
@@ -348,11 +360,10 @@ async function verificarAcessoAosSites() {
       type: 'basic',
       iconUrl: capiIconeAtual(128),
       title: '🦫 O Capi está com o acesso aos sites limitado',
-      message: 'Abra chrome://extensions > Capi > Detalhes e coloque "Acesso ao site" em "Em todos os sites".'
+      message: 'Clique no ícone do Capi, abra o painel e vá em Configurações › Acesso aos sites e toque em "Liberar acesso aos sites" (um clique).'
     });
   }
 }
-chrome.permissions.onAdded?.addListener(verificarAcessoAosSites);
 chrome.permissions.onRemoved?.addListener(verificarAcessoAosSites);
 
 /* ------------------------------------------------------------------ */
@@ -381,10 +392,16 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-function closeNativeSidePanel(windowId) {
+function painelLateralAberto(windowId) {
   const openPorts = sidePanelPorts.get(windowId);
-  if (!openPorts || openPorts.size === 0) return false;
-  for (const port of openPorts) {
+  return Boolean(openPorts && openPorts.size > 0);
+}
+
+function closeNativeSidePanel(windowId) {
+  if (!painelLateralAberto(windowId)) return false;
+  // Chrome 141+ fecha o painel direto; nas versões anteriores o próprio painel se fecha (window.close) ao receber o aviso.
+  try { chrome.sidePanel.close?.({ windowId })?.catch?.(() => {}); } catch (_) {}
+  for (const port of sidePanelPorts.get(windowId)) {
     try {
       port.postMessage({ type: 'CLOSE_SIDEPANEL' });
     } catch (_) {}
@@ -420,6 +437,36 @@ async function capiProcessarMensagem(texto) {
 async function capiBuscarFalas() {
   const res = await fetch(`${CAPI_HUB_URL}/capi-falas.json`, { cache: 'no-store' });
   if (res.ok) await chrome.storage.local.set({ capi_falas: await res.json() });
+}
+
+// Quem é o usuário: o que o Capi leu do Teams Web; se ele não conseguiu, vale o e-mail digitado nas Configurações.
+// Pergunta direto às abas do Teams já abertas (não depende de o script da aba ter carregado antes: serve também
+// para abas abertas antes de instalar/atualizar o Capi).
+async function capiLerIdentidadeDasAbasTeams() {
+  let abas = [];
+  try { abas = await chrome.tabs.query({ url: ['https://teams.microsoft.com/*', 'https://teams.cloud.microsoft/*', 'https://teams.live.com/*'] }); } catch (_) {}
+  for (const tab of abas) {
+    if (!tab.id) continue;
+    try {
+      const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: capiLerIdentidadeTeams });
+      if (r?.result?.email) {
+        await chrome.storage.local.set({ capi_identidade: r.result });
+        return r.result;
+      }
+    } catch (_) { /* aba descarregada, sem permissão de site... tenta a próxima */ }
+  }
+  return null;
+}
+
+async function capiIdentidadeAtual({ atualizar = false } = {}) {
+  const { capi_identidade_manual: manual } = await chrome.storage.local.get('capi_identidade_manual');
+  if (manual?.email) return manual;
+  if (atualizar) {
+    const fresca = await capiLerIdentidadeDasAbasTeams();
+    if (fresca) return fresca;
+  }
+  const { capi_identidade: auto } = await chrome.storage.local.get('capi_identidade');
+  return auto?.email ? auto : null;
 }
 
 async function toggleSidePanelForWindow(windowId) {
@@ -472,33 +519,25 @@ chrome.tabs.query({ active: true }).then((tabs) => { if (tabs[0]) capiUltimaAbaI
 // aba mostrar a bolinha, mandando todas as outras ficar escondidas — então, na prática,
 // só aparece uma por vez, e ela "segue" o usuário ao trocar de aba ou de janela.
 // ---------------------------------------------------------------------------------------
-let capiAbaComBolinha = null;
-
 function capiAvisarBolinha(tabId, mostrar) {
   if (typeof tabId !== 'number') return;
   chrome.tabs.sendMessage(tabId, { type: mostrar ? 'CAPI_BOLINHA_MOSTRAR' : 'CAPI_BOLINHA_ESCONDER' }).catch(() => {});
 }
 
-function capiEscolherAbaDaBolinha(tabId) {
-  if (typeof tabId !== 'number' || tabId === capiAbaComBolinha) return;
-  const anterior = capiAbaComBolinha;
-  capiAbaComBolinha = tabId;
-  if (anterior != null) capiAvisarBolinha(anterior, false);
-  capiAvisarBolinha(tabId, true);
+// Sem variável guardada: a aba ativa de cada janela NORMAL mostra a bolinha só se a janela estiver em foco.
+async function capiRecalcularBolinha() {
+  const wins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }).catch(() => []);
+  for (const w of wins) {
+    const ativa = (w.tabs || []).find((t) => t.active);
+    if (ativa) capiAvisarBolinha(ativa.id, Boolean(w.focused));
+  }
 }
-
-chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
-  try {
-    const win = await chrome.windows.get(windowId);
-    if (win.focused) capiEscolherAbaDaBolinha(tabId);
-  } catch (_) {}
-});
+chrome.tabs.onActivated.addListener(() => { capiRecalcularBolinha(); });
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
-  if (windowId === chrome.windows.WINDOW_ID_NONE) return; // navegador perdeu o foco pro sistema operacional
-  const [tab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
-  if (tab?.id) capiEscolherAbaDaBolinha(tab.id);
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return; // o navegador perdeu o foco pro sistema: mantém como está
+  const w = await chrome.windows.get(windowId).catch(() => null);
+  if (w?.type === 'normal') capiRecalcularBolinha();
 });
-chrome.tabs.onRemoved.addListener((tabId) => { if (capiAbaComBolinha === tabId) capiAbaComBolinha = null; });
 
 async function getActiveTab() {
   if (capiUltimaAbaId != null) {
@@ -539,6 +578,21 @@ async function abaDoHub(siteKey, { ativar = false, nova = false } = {}) {
     await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
   }
   return tab;
+}
+
+/* Usa a aba do hub e, se foi o Capi quem abriu só para consultar, FECHA em seguida (sem deixar aba solta nem
+   duplicar o link que já vai na resposta). Se a consulta falhar (ex.: precisa entrar), deixa a aba à frente. */
+async function comAbaDoHub(siteKey, fn) {
+  const existia = await acharAbaDoSite(siteKey);
+  const tab = existia || await abaDoHub(siteKey);
+  const r = await fn(tab);
+  if (!existia && tab?.id) {
+    if (r && r.ok === false) {
+      await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+      await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    } else chrome.tabs.remove(tab.id).catch(() => {});
+  }
+  return r;
 }
 
 /* Chama uma operação da ponte da página (window.postMessage) pelo content script da aba. */
@@ -688,8 +742,7 @@ const ACTIONS = {
   },
 
   async search_SANA({ query }) {
-    const tab = await abaDoHub('sana');
-    const r = await hubCall(tab, 'SANA', 'SANA.buscar', { query: String(query || '') }, 20000);
+    const r = await comAbaDoHub('sana', (tab) => hubCall(tab, 'SANA', 'SANA.buscar', { query: String(query || '') }, 20000));
     if (!r.ok) return { ok: false, error: r.error };
     if (!r.data.length) return { ok: true, note: 'Nenhum resultado encontrado no SANA para essa busca.' };
     const resumo = r.data.map((i) => `• [${i.tipo}] ${i.titulo}${i.trecho ? ' — ' + i.trecho : ''}${i.url ? `\n  ${i.url}` : ''}`).join('\n');
@@ -697,8 +750,7 @@ const ACTIONS = {
   },
 
   async list_alinhamentos({ limite }) {
-    const tab = await abaDoHub('sana');
-    const r = await hubCall(tab, 'SANA', 'SANA.listar-alinhamentos', { limite }, 20000);
+    const r = await comAbaDoHub('sana', (tab) => hubCall(tab, 'SANA', 'SANA.listar-alinhamentos', { limite }, 20000));
     if (!r.ok) return { ok: false, error: r.error };
     if (!r.data.length) return { ok: true, note: 'Ainda não há alinhamentos gerais no SANA.' };
     const dt = (iso) => { const d = new Date(iso); return Number.isNaN(+d) ? '' : d.toLocaleDateString('pt-BR'); };
@@ -752,7 +804,7 @@ const ACTIONS = {
 };
 
 // Ações que mexem em dados de verdade: o painel só manda "confirmado: true" depois do "Sim" do operador.
-const ACOES_COM_CONFIRMACAO = new Set(['post_alinhamento']);
+const ACOES_COM_CONFIRMACAO = new Set(['post_alinhamento', 'open_teams_chat']);
 // Resultados que viram parte da conversa (assim "cola isso no SADE" / "resume" funcionam na mensagem seguinte).
 const ACOES_NO_HISTORICO = new Set(['copycom_gerar', 'list_alinhamentos', 'search_SANA', 'search_copycom']);
 
@@ -760,7 +812,7 @@ async function runAction(name, args) {
   const fn = ACTIONS[name];
   if (!fn) return { ok: false, error: `Ação desconhecida: ${name}` };
   if (ACOES_COM_CONFIRMACAO.has(name) && args?.confirmado !== true) {
-    return { ok: false, precisaConfirmar: true, error: 'Essa ação precisa da sua confirmação: abra o chat completo do Capi (painel lateral) e confirme por lá.' };
+    return { ok: false, precisaConfirmar: true, error: 'Essa ação precisa da sua confirmação.' };
   }
   try {
     const r = await fn(args || {});
@@ -936,15 +988,21 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
 
   if (details.reason === 'install') {
-    // Instalação nova: a bolinha começa DESLIGADA (o usuário escolhe ativar em Preferências),
+    // Instalação nova: a bolinha já começa LIGADA e segue o usuário (dá para desligar em Preferências),
     // e já abrimos o chat uma vez pra ele saber que ela existe e como usar.
-    await chrome.storage.local.set({ capi_prefs: { bolinha: 'nunca', baloes: true } });
+    await chrome.storage.local.set({ capi_prefs: { bolinha: 'sempre', baloes: true }, capi_mig_313: true });
     try {
       const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
       if (win?.id) await chrome.sidePanel.open({ windowId: win.id });
     } catch (e) {
       console.warn('[Capi] Não consegui abrir o chat sozinho na instalação (o Chrome às vezes não deixa fora de um gesto do usuário):', e);
     }
+  }
+
+  if (details.reason === 'update') {
+    // v3.13: antes a instalação começava com a bolinha "desligada" sem o usuário ter escolhido; liga uma única vez.
+    const { capi_prefs: pr, capi_mig_313: feito } = await chrome.storage.local.get(['capi_prefs', 'capi_mig_313']);
+    if (!feito) await chrome.storage.local.set({ capi_mig_313: true, capi_prefs: { baloes: true, ...pr, bolinha: !pr?.bolinha || pr.bolinha === 'nunca' ? 'sempre' : pr.bolinha } });
   }
 
   await ensureDefaultImportantSource();
@@ -955,7 +1013,8 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   await aoIniciar();
   await religarTeams();
   await triggerAutoBindOnAllTabs();
-  verificarAcessoAosSites();
+  await verificarAcessoAosSites();
+  prepararTodasAsAbas();
 
   if (details.reason === 'update') {
     chrome.notifications.create({
@@ -982,13 +1041,17 @@ chrome.runtime.onStartup.addListener(async () => {
 // com await antes de chamar sidePanel.open(), porque isso perde o gesto do usuário e o Chrome
 // recusa abrir o painel silenciosamente.
 function abrirOuFecharChat(tab) {
-  const openWindows = [...sidePanelPorts.entries()].filter(([, set]) => set.size > 0);
-  if (openWindows.length > 0) {
-    for (const [winId] of openWindows) closeNativeSidePanel(winId);
+  const windowId = tab?.windowId;
+  if (typeof windowId !== 'number') {
+    getActiveTab().then((t) => {
+      if (typeof t?.windowId !== 'number') return;
+      if (!closeNativeSidePanel(t.windowId)) chrome.sidePanel.open({ windowId: t.windowId }).catch(() => {});
+    });
     return;
   }
-  const windowId = tab?.windowId;
-  if (typeof windowId !== 'number') { getActiveTab().then((t) => { if (typeof t?.windowId === 'number') chrome.sidePanel.open({ windowId: t.windowId }).catch(() => {}); }); return; }
+  // Só a janela onde o atalho foi usado: antes, se QUALQUER janela tivesse o painel aberto, o atalho fechava o dela e
+  // nunca abria o da janela atual. Fechar ou abrir tem de ser síncrono (sem await) para não perder o gesto do usuário.
+  if (closeNativeSidePanel(windowId)) return;
   chrome.sidePanel.open({ windowId }).catch((e) => console.error('[Capi] sidePanel.open falhou:', e));
 }
 
@@ -1053,6 +1116,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'CAPI_UPDATE_NOW':
       smartUpdate().then(sendResponse);
       return true;
+    case 'CAPI_REINJETAR': // o usuário acabou de liberar "Em todos os sites": volta a preparar as abas abertas
+      verificarAcessoAosSites().then(() => triggerAutoBindOnAllTabs()).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+      return true;
     case 'OPEN_TEAMS': // só foca a aba, sem recarregar o Teams
       capiTeamsTab({ url: CAPI_CONFIG.TEAMS_NEWS.URL }).then(sendResponse, () => sendResponse({ ok: false }));
       return true;
@@ -1072,6 +1138,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (!remetenteDoHub(sender)) return false;
       if (!String(msg.texto || '').trim()) { sendResponse({ ok: false, error: 'Não há texto para colar.' }); return false; }
       irParaSistema(msg.fonte === 'capi' ? 'capi' : 'copycom', sender.tab?.id, String(msg.texto)).then(sendResponse, (err) => sendResponse({ ok: false, error: err?.message }));
+      return true;
+    case 'HUB_IDENTIDADE': { // quem está logado no Teams — usado no login do CopHub
+      if (!remetenteDoHub(sender)) return false;
+      capiIdentidadeAtual({ atualizar: true }).then((u) => sendResponse(u
+        ? { ok: true, email: u.email, name: u.name }
+        : { ok: false, error: 'O Capi não achou sua conta do Teams. Abra o Microsoft Teams (web) numa aba e entre, ou digite seu e-mail em Configurações › Meu e-mail do Teams.' }));
+      return true;
+    }
+    case 'HUB_ABRIR_TEAMS':
+      if (!remetenteDoHub(sender)) return false;
+      capiTeamsTab({ url: CAPI_CONFIG.TEAMS_NEWS.URL }).then(sendResponse, () => sendResponse({ ok: false }));
       return true;
     case 'HUB_PING':
       if (!remetenteDoHub(sender)) return false;
@@ -1110,15 +1187,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const tabId = sender.tab?.id;
       if (typeof tabId !== 'number') { sendResponse({ mostrar: false }); return false; }
       (async () => {
-        if (capiAbaComBolinha == null) {
-          // Primeira bolinha a avisar desde que o navegador abriu: só vira "a escolhida" se
-          // ela realmente for a aba ativa da janela em foco agora (evita uma aba de fundo,
-          // que só ainda não tinha avisado, roubar o posto de uma aba que já está na tela).
-          const tab = await chrome.tabs.get(tabId).catch(() => null);
-          const win = tab ? await chrome.windows.get(tab.windowId).catch(() => null) : null;
-          if (tab?.active && win?.focused) capiAbaComBolinha = tabId;
-        }
-        sendResponse({ mostrar: tabId === capiAbaComBolinha });
+        const tab = await chrome.tabs.get(tabId).catch(() => null);
+        const win = tab ? await chrome.windows.get(tab.windowId).catch(() => null) : null;
+        sendResponse({ mostrar: Boolean(tab?.active && win?.focused) });
       })();
       return true;
     }
