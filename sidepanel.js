@@ -71,7 +71,8 @@ document.querySelectorAll('nav.tabs button').forEach((btn) => {
 /* Chat da Capivara (sincronizado com Gemini)                          */
 /* ------------------------------------------------------------------ */
 
-const NEEDS_CONFIRM = new Set();
+// Ações que alteram dados de verdade pedem um "Sim" aqui antes (o background também exige o `confirmado`).
+const NEEDS_CONFIRM = new Set(['post_alinhamento']);
 
 const URL_RE = /https?:\/\/[^\s<>"]+/g;
 
@@ -136,8 +137,15 @@ function addAction(a) {
   const box = document.createElement('div');
   box.className = 'act';
   const label = document.createElement('span');
-  label.innerHTML = `Posso executar <code></code>?`;
-  label.querySelector('code').textContent = `${a.name}${a.args ? ' ' + JSON.stringify(a.args) : ''}`;
+  if (a.name === 'post_alinhamento') {
+    // mostra exatamente o que vai ser publicado
+    const t = a.args || {};
+    label.style.whiteSpace = 'pre-wrap';
+    label.textContent = `Publicar este alinhamento geral no SANA${t.fixado ? ' (fixado)' : ''}?\n\n📌 ${t.titulo || '(sem título)'}\n\n${t.texto || '(sem texto)'}\n\n`;
+  } else {
+    label.innerHTML = `Posso executar <code></code>?`;
+    label.querySelector('code').textContent = `${a.name}${a.args ? ' ' + JSON.stringify(a.args) : ''}`;
+  }
   const ok = document.createElement('button');
   ok.textContent = 'Sim';
   const no = document.createElement('button');
@@ -145,7 +153,7 @@ function addAction(a) {
   no.className = 'sec';
   ok.onclick = async () => {
     box.remove();
-    const r = await run(a.name, a.args);
+    const r = await run(a.name, { ...(a.args || {}), confirmado: true });
     add(window.CapiUpdate.formatActionResult(a.name, r), 'bot');
   };
   no.onclick = () => box.remove();
@@ -560,6 +568,30 @@ chrome.storage.local.get('capi_quickbar_dir', ({ capi_quickbar_dir }) => {
 });
 prefQuickbarDir.addEventListener('change', () => {
   chrome.storage.local.set({ capi_quickbar_dir: prefQuickbarDir.value });
+});
+
+// Tamanho dos botões de colar + sistema preferido + aviso de acesso aos sites.
+const prefEscala = document.getElementById('pref-quickbar-escala');
+const prefSistema = document.getElementById('pref-sistema');
+chrome.storage.local.get(['capi_quickbar_ui', 'capi_sistema_pref', 'capi_acesso_limitado'], (r) => {
+  prefEscala.value = Math.round((r.capi_quickbar_ui?.scale || 1) * 100);
+  prefSistema.value = r.capi_sistema_pref || 'auto';
+  document.getElementById('aviso-acesso').hidden = !r.capi_acesso_limitado;
+});
+prefEscala.addEventListener('input', () => {
+  chrome.storage.local.get('capi_quickbar_ui', ({ capi_quickbar_ui }) => {
+    chrome.storage.local.set({ capi_quickbar_ui: { x: null, y: null, ...(capi_quickbar_ui || {}), scale: Number(prefEscala.value) / 100 } });
+  });
+});
+prefSistema.addEventListener('change', () => chrome.storage.local.set({ capi_sistema_pref: prefSistema.value }));
+document.getElementById('btn-quickbar-reset').addEventListener('click', () => {
+  chrome.storage.local.set({ capi_quickbar_ui: { x: null, y: null, scale: 1 } });
+  prefEscala.value = 100;
+});
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area !== 'local') return;
+  if (ch.capi_acesso_limitado) document.getElementById('aviso-acesso').hidden = !ch.capi_acesso_limitado.newValue;
+  if (ch.capi_quickbar_ui) prefEscala.value = Math.round((ch.capi_quickbar_ui.newValue?.scale || 1) * 100);
 });
 
 // "Limpar chat": some com a conversa na tela E com o histórico salvo (chrome.storage) — não é

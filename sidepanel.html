@@ -135,7 +135,8 @@
   .form-row { display: flex; gap: 6px; }
   .form-row > * { flex: 1; min-width: 0; }
   label.field-lbl { font-size: 11.5px; font-weight: 600; color: var(--mut); }
-</style>
+  .hint { font-size: 11px; color: var(--mut); line-height: 1.4; margin-top: 6px; }
+  </style>
 </head>
 <body>
   <header>
@@ -161,15 +162,18 @@
     <div class="chat-top">
       <button type="button" id="btn-limpar-chat" class="sec sm" title="Limpar esta conversa">🗑️ Limpar chat</button>
     </div>
+    <div id="aviso-acesso" class="act" hidden>⚠ O Capi está com o acesso aos sites limitado. Abra <b>chrome://extensions</b> › Capi › Detalhes e coloque <b>Acesso ao site</b> em <b>Em todos os sites</b>; senão ele não funciona nas páginas do SADE, SISCOP e CopHub.</div>
     <div id="log"></div>
     <details id="sug"><summary>💡 Sugestões</summary><div id="quick">
       <button data-action="open_site" data-site="sade">Abrir SADE</button>
       <button data-action="open_site" data-site="copycom">Abrir Copycom</button>
       <button data-action="open_site" data-site="sana">Abrir SANA</button>
       <button data-action="open_site" data-site="teams">Teams Importante</button>
-      <button data-action="paste_to_sade">Colar no SADE</button>
+      <button data-action="paste_to_sade">Colar (SADE/SISCOP)</button>
+      <button data-action="list_alinhamentos">Últimos alinhamentos</button>
+      <button data-q="Gere o texto do Copycom: ">Gerar no Copycom</button>
       <button data-action="check_update">Atualizar</button>
-      <button data-q="Preciso de suporte">Suporte</button>
+      <button data-q="Preciso de suporte">Suporte (Teams)</button>
     </div></details>
     <form id="f">
       <button type="button" id="btn-modo-colar" class="sec sm" title="Ao pedir para colar no SADE: só a descrição, ou os campos do SADE + a descrição?">📝</button>
@@ -263,6 +267,20 @@
               <option value="horizontal">Lado a lado (horizontal)</option>
             </select>
           </label>
+          <label class="prefs-linha">
+            <span>Tamanho dos botões</span>
+            <input type="range" id="pref-quickbar-escala" min="60" max="200" step="5">
+          </label>
+          <label class="prefs-linha">
+            <span>Colar quando houver SADE e SISCOP abertos</span>
+            <select id="pref-sistema">
+              <option value="auto">O que usei por último</option>
+              <option value="sade">Sempre o SADE</option>
+              <option value="siscop">Sempre o SISCOP</option>
+            </select>
+          </label>
+          <p class="hint">Os botões podem ser arrastados na própria tela (pela barrinha "⠿ mover") e redimensionados com − / + ou Ctrl + roda do mouse.
+            <button type="button" id="btn-quickbar-reset" class="sec sm">⟲ Posição e tamanho padrão</button></p>
         </div>
         <div class="paineis-botoes">
           <button type="button" class="sec sm" data-painel="quick">Abrir/fechar botões de colar</button>

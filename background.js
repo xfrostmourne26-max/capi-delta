@@ -1,11 +1,8 @@
 importScripts('core.js', 'teams-tab.js', 'seasons.js');
 
-const DOUBLE_CLICK_MS = 400;
 const IMPORTANT_SOURCES_KEY = 'capi_important_sources';
 const LAST_UPDATE_NOTIFIED_KEY = 'capi_last_update_notified_version';
 
-const lastClickByTab = new Map();
-const pendingClickTimers = new Map();
 const sidePanelPorts = new Map(); // windowId -> Set<Port>
 
 const REMOTE_MANIFEST_URL =
@@ -174,17 +171,30 @@ async function syncImportantBadge() {
 /* Content script                                                      */
 /* ------------------------------------------------------------------ */
 
+// Causa do erro "Cannot access contents of the page. Extension manifest must request permission...":
+// o Capi tentava injetar o content.js em TODA aba aberta (ao instalar/iniciar), inclusive onde o Chrome nunca
+// deixa — loja de extensões, abas descartadas/descarregadas, páginas de erro (a aba ainda "mostra" a URL, mas o
+// documento é chrome-error://) — e onde a política da empresa ou o "Acesso ao site: ao clicar" bloqueia o host.
+// Agora: (1) só injeta em abas que realmente interessam (SADE/SISCOP, hub, Teams); (2) pula o que o Chrome proíbe;
+// (3) lembra do que falhou para não repetir; (4) falha em silêncio (nível debug) — não é erro do Capi.
+const URLS_SEM_SCRIPT = /^https?:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore|microsoftedge\.microsoft\.com\/addons)/i;
+const falhasInjecao = new Map(); // tabId -> url onde a injeção já falhou
+
+function abaScriptavel(tab) {
+  const url = tab?.url || '';
+  if (!/^https?:\/\//i.test(url) || URLS_SEM_SCRIPT.test(url)) return false;
+  if (tab.discarded || tab.status === 'unloaded') return false;
+  return falhasInjecao.get(tab.id) !== url;
+}
+
 async function ensureContentScriptReady(tabId) {
   try {
     const pong = await chrome.tabs.sendMessage(tabId, { type: 'PING_READY' }, { frameId: 0 });
     if (pong?.ready) return true;
   } catch (_) {}
 
-  // Páginas internas do navegador (chrome://, a Web Store, PDFs, etc.) NUNCA aceitam scripts
-  // de extensão, mesmo com host_permissions em <all_urls> — tentar aqui só gera um erro feio
-  // no console. Confere antes de tentar injetar.
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!/^https?:\/\//i.test(tab?.url || '')) return false;
+  if (!abaScriptavel(tab)) return false;
 
   const files = ['core.js', 'content.js'];
   try {
@@ -193,7 +203,9 @@ async function ensureContentScriptReady(tabId) {
     try {
       await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files });
     } catch (err) {
-      console.error('[Capi] Falha ao injetar content.js:', err);
+      // Só "decora" a falha quando a página já terminou de carregar (enquanto carrega, pode ser passageiro).
+      if (tab.status === 'complete') falhasInjecao.set(tabId, tab.url);
+      console.debug('[Capi] Não foi possível injetar nesta aba (normal em páginas protegidas):', tab.url, err?.message);
       return false;
     }
   }
@@ -207,6 +219,7 @@ async function ensureContentScriptReady(tabId) {
   }
   return true;
 }
+chrome.tabs.onRemoved.addListener((tabId) => falhasInjecao.delete(tabId));
 
 async function dispatchToTopFrame(tabId, message) {
   if (!(await ensureContentScriptReady(tabId))) return false;
@@ -221,16 +234,126 @@ async function dispatchToTopFrame(tabId, message) {
   return false;
 }
 
+// Só as abas que o Capi realmente usa recebem o content.js "à força" (as demais ganham sozinhas, ao navegar,
+// pelo content_scripts do manifest).
+async function abaRelevante(tab, mapaSistemas) {
+  if (!abaScriptavel(tab)) return false;
+  let host = '';
+  try { host = new URL(tab.url).hostname; } catch (_) { return false; }
+  return CAPI_CONFIG.HUB_HOSTS.includes(host) || Boolean(sistemaPorUrl(tab.url, tab.title) || mapaSistemas[host]);
+}
+
 async function triggerAutoBindOnAllTabs() {
-  const tabs = await chrome.tabs.query({});
-  for (const tab of tabs) {
-    if (tab.id && tab.url && /^https?:\/\//i.test(tab.url)) {
-      ensureContentScriptReady(tab.id).then(() => {
-        chrome.tabs.sendMessage(tab.id, { type: 'AUTO_BIND_NOW' }, { frameId: 0 }).catch(() => {});
-      });
-    }
+  const { [SISTEMAS_KEY]: mapa = {} } = await chrome.storage.local.get(SISTEMAS_KEY);
+  for (const tab of await chrome.tabs.query({})) {
+    if (!tab.id || !(await abaRelevante(tab, mapa))) continue;
+    ensureContentScriptReady(tab.id).then((ok) => {
+      if (ok) chrome.tabs.sendMessage(tab.id, { type: 'AUTO_BIND_NOW' }, { frameId: 0 }).catch(() => {});
+    });
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* SADE e SISCOP: o Capi descobre qual o operador usa e leva até a aba  */
+/* ------------------------------------------------------------------ */
+
+const SISTEMAS_KEY = 'capi_sistemas';           // local: { [hostname]: 'sade' | 'siscop' } (aprendido ou escolhido no painel)
+const SISTEMA_TABS_KEY = 'capi_sistema_tabs';   // session: { [tabId]: { sistema, ts } }
+const SISTEMA_ATIVO_KEY = 'capi_sistema_ativo'; // local: último sistema usado (os botões mostram SADE ou SISCOP)
+const SISTEMA_PREF_KEY = 'capi_sistema_pref';   // local: 'auto' | 'sade' | 'siscop'
+const NOME_SISTEMA = { sade: 'SADE', siscop: 'SISCOP' };
+
+// Mesma regra do content.js (sistemaPorUrl).
+function sistemaPorUrl(url, titulo = '') {
+  let alvo = String(titulo || '');
+  try { const u = new URL(url); alvo += ` ${u.hostname} ${u.pathname}`; } catch (_) { alvo += ` ${url}`; }
+  alvo = alvo.toLowerCase();
+  if (/siscop/.test(alvo)) return 'siscop';
+  if (/\bsade\b|harpya|syspm/.test(alvo)) return 'sade';
+  return null;
+}
+
+async function marcarSistema(tabId, sistema) {
+  if (typeof tabId !== 'number' || !NOME_SISTEMA[sistema]) return;
+  const { [SISTEMA_TABS_KEY]: mapa = {} } = await chrome.storage.session.get(SISTEMA_TABS_KEY);
+  mapa[tabId] = { sistema, ts: Date.now() };
+  await chrome.storage.session.set({ [SISTEMA_TABS_KEY]: mapa });
+  await chrome.storage.local.set({ [SISTEMA_ATIVO_KEY]: sistema });
+}
+
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const { [SISTEMA_TABS_KEY]: mapa = {} } = await chrome.storage.session.get(SISTEMA_TABS_KEY);
+  if (mapa[tabId]) { delete mapa[tabId]; await chrome.storage.session.set({ [SISTEMA_TABS_KEY]: mapa }); }
+});
+
+// Trocar para uma aba de sistema = "é esse que ele está usando agora".
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  const { [SISTEMA_TABS_KEY]: mapa = {} } = await chrome.storage.session.get(SISTEMA_TABS_KEY);
+  if (mapa[tabId]) await marcarSistema(tabId, mapa[tabId].sistema);
+});
+
+// Abas de sistema abertas (reconhecidas pela URL/título, pelo que o Capi já aprendeu ou pelo aviso do content script).
+async function listarAbasSistema() {
+  const [{ [SISTEMAS_KEY]: aprendidos = {} }, { [SISTEMA_TABS_KEY]: avisadas = {} }] = await Promise.all([
+    chrome.storage.local.get(SISTEMAS_KEY),
+    chrome.storage.session.get(SISTEMA_TABS_KEY)
+  ]);
+  const out = [];
+  for (const tab of await chrome.tabs.query({})) {
+    if (!tab.id || !/^https?:/i.test(tab.url || '')) continue;
+    let host = '';
+    try { host = new URL(tab.url).hostname; } catch (_) { continue; }
+    const sistema = avisadas[tab.id]?.sistema || aprendidos[host] || sistemaPorUrl(tab.url, tab.title);
+    if (!sistema) continue;
+    out.push({ tab, sistema, ts: Math.max(avisadas[tab.id]?.ts || 0, tab.lastAccessed || 0) });
+  }
+  return out;
+}
+
+async function escolherAbaSistema(origemTabId) {
+  const { [SISTEMA_PREF_KEY]: pref = 'auto' } = await chrome.storage.local.get(SISTEMA_PREF_KEY);
+  let lista = (await listarAbasSistema()).filter((x) => x.tab.id !== origemTabId);
+  if (NOME_SISTEMA[pref] && lista.some((x) => x.sistema === pref)) lista = lista.filter((x) => x.sistema === pref);
+  lista.sort((a, b) => b.ts - a.ts);
+  return lista[0] || null;
+}
+
+// fonte: 'sade' (só os dados do sistema) | 'copycom' (dados + texto) | 'capi' (dados + texto da Capi) | 'capi-so' (só a descrição)
+async function irParaSistema(fonte, origemTabId, texto) {
+  const alvo = await escolherAbaSistema(origemTabId);
+  if (!alvo) return { ok: false, error: 'Não encontrei a aba do SADE nem a do SISCOP aberta. Abra o sistema e tente de novo.' };
+  const { tab, sistema } = alvo;
+  await chrome.tabs.update(tab.id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  if (!(await ensureContentScriptReady(tab.id))) {
+    return { ok: false, sistema, error: `Não consegui falar com a aba do ${NOME_SISTEMA[sistema]}. Recarregue a página (F5) e tente de novo.` };
+  }
+  let res = null;
+  for (let i = 0; i < 3 && !res; i++) {
+    res = await chrome.tabs.sendMessage(tab.id, { type: 'DO_PASTE', fonte, texto }, { frameId: 0 }).catch(() => null);
+    if (!res) await sleep(150);
+  }
+  if (!res) return { ok: false, sistema, error: `A aba do ${NOME_SISTEMA[sistema]} não respondeu. Recarregue a página (F5) e tente de novo.` };
+  return { ...res, sistema };
+}
+
+/* Acesso aos sites: se o usuário limitou o Capi a "ao clicar", nem o content script roda nas páginas. */
+async function verificarAcessoAosSites() {
+  let ok = true;
+  try { ok = await chrome.permissions.contains({ origins: ['<all_urls>'] }); } catch (_) {}
+  const { capi_acesso_limitado: antes } = await chrome.storage.local.get('capi_acesso_limitado');
+  await chrome.storage.local.set({ capi_acesso_limitado: !ok });
+  if (!ok && antes !== true) {
+    chrome.notifications.create('capi-acesso', {
+      type: 'basic',
+      iconUrl: capiIconeAtual(128),
+      title: '🦫 O Capi está com o acesso aos sites limitado',
+      message: 'Abra chrome://extensions > Capi > Detalhes e coloque "Acesso ao site" em "Em todos os sites".'
+    });
+  }
+}
+chrome.permissions.onAdded?.addListener(verificarAcessoAosSites);
+chrome.permissions.onRemoved?.addListener(verificarAcessoAosSites);
 
 /* ------------------------------------------------------------------ */
 /* Controle do Side Panel (Abrir / Fechar + fallback para Drawer)      */
@@ -291,18 +414,6 @@ async function capiProcessarMensagem(texto) {
   hist.push({ role: 'model', text: data.reply || '' });
   await CapiGemini.saveHistory(hist);
   return { reply: data.reply || '', actions: (data.actions || []).slice(0, 3) };
-}
-
-async function irParaSade(fonte, origem, texto) {
-  const { capi_sade_tab: id } = await chrome.storage.session.get('capi_sade_tab');
-  const tab = (id && (await chrome.tabs.get(id).catch(() => null))) ||
-    (await chrome.tabs.query({})).find((t) => /\bsade\b/i.test(`${t.title} ${t.url}`));
-  if (!tab) return { ok: false, error: 'Não encontrei a aba do SADE. Abra-a e tente de novo.' };
-  if (tab.id === origem) return { ok: false };
-  await chrome.tabs.update(tab.id, { active: true });
-  await chrome.windows.update(tab.windowId, { focused: true });
-  await ensureContentScriptReady(tab.id);
-  return { ok: await dispatchToTopFrame(tab.id, { type: 'DO_PASTE', fonte, texto }) };
 }
 
 // Frases do balão publicadas no CopHub: muda na Vercel, sem lançar atualização.
@@ -398,65 +509,145 @@ async function getActiveTab() {
   return fallback || null;
 }
 
-/* Acha (ou abre) a aba de uma página do hub e conversa com o content script dela. */
-async function queryHubPage(siteKey, messageType, payload, { keepBackground }) {
+/* ------------------------------------------------------------------ */
+/* Páginas do hub (Copycom, SANA): o Capi conversa com elas pela ponte */
+/* ------------------------------------------------------------------ */
+
+const hostDe = (url) => { try { return new URL(url).hostname; } catch (_) { return ''; } };
+
+async function acharAbaDoSite(siteKey) {
   const target = CAPI_CONFIG.SITES[siteKey]?.url;
-  if (!target) return { ok: false, error: `"${siteKey}" não está configurado em core.js (CAPI_CONFIG.SITES).` };
-  const targetUrl = new URL(target);
-  const tabs = await chrome.tabs.query({});
-  let tab = tabs.find((t) => {
+  if (!target) return null;
+  const alvo = new URL(target);
+  const caminho = alvo.pathname.replace(/\/$/, '');
+  return (await chrome.tabs.query({})).find((t) => {
     try {
       const u = new URL(t.url);
-      return u.hostname === targetUrl.hostname && u.pathname.startsWith(targetUrl.pathname.replace(/\/$/, ''));
-    } catch (_) {
-      return false;
-    }
-  });
-  if (!tab) tab = await chrome.tabs.create({ url: target, active: !keepBackground });
-  else if (!keepBackground) await chrome.tabs.update(tab.id, { active: true });
+      return u.hostname === alvo.hostname && u.pathname.replace(/\/$/, '').startsWith(caminho);
+    } catch (_) { return false; }
+  }) || null;
+}
 
-  // a página pode ainda estar carregando: tenta algumas vezes até o content script responder
-  let lastErr = 'sem resposta';
-  for (let i = 0; i < 8; i++) {
-    try {
-      const res = await chrome.tabs.sendMessage(tab.id, { type: messageType, ...payload });
-      if (res) return res;
-    } catch (err) {
-      lastErr = err.message;
-    }
-    await new Promise((r) => setTimeout(r, 800));
+/* Acha (ou abre) a aba de uma página do hub. */
+async function abaDoHub(siteKey, { ativar = false, nova = false } = {}) {
+  const target = CAPI_CONFIG.SITES[siteKey]?.url;
+  if (!target) throw new Error(`"${siteKey}" não está configurado em core.js (CAPI_CONFIG.SITES).`);
+  let tab = nova ? null : await acharAbaDoSite(siteKey);
+  if (!tab) tab = await chrome.tabs.create({ url: target, active: ativar });
+  else if (ativar) {
+    await chrome.tabs.update(tab.id, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
   }
-  return { ok: false, error: `Não consegui falar com a aba de ${CAPI_CONFIG.SITES[siteKey].label} (${lastErr}). Abra a página uma vez e tente de novo.` };
+  return tab;
+}
+
+/* Chama uma operação da ponte da página (window.postMessage) pelo content script da aba. */
+async function hubCall(tab, source, op, payload = {}, timeout = 8000) {
+  let ultimo = 'sem resposta';
+  for (let i = 0; i < 10; i++) {
+    try {
+      const res = await chrome.tabs.sendMessage(tab.id, { type: 'HUB_CALL', source, op, payload, timeout }, { frameId: 0 });
+      // página ainda carregando (content script pronto, ponte da página ainda não): tenta de novo
+      if (res && !(res.semResposta && i < 4)) return res;
+      if (res) ultimo = res.error;
+    } catch (err) {
+      ultimo = err.message;
+    }
+    await sleep(700);
+  }
+  return { ok: false, error: `Não consegui falar com a aba (${ultimo}). Abra a página uma vez e tente de novo.` };
+}
+
+const temValor = (v) => (Array.isArray(v) ? v.length > 0 : typeof v === 'boolean' ? v : String(v ?? '').trim() !== '');
+
+/* ---- Copycom por conversa: escolhe a categoria, preenche as opções e devolve o texto ---- */
+async function copycomGerar({ situacao }) {
+  const relato = String(situacao || '').trim().slice(0, 1500);
+  if (!relato) return { ok: false, error: 'Conte o que aconteceu para eu gerar o texto do Copycom.' };
+
+  // Não atropela uma ocorrência que o operador já está preenchendo na aba do Copycom: nesse caso usa uma aba nova.
+  let tab = await acharAbaDoSite('copycom');
+  if (tab) {
+    const est = await hubCall(tab, 'copycom', 'copycom.estado', {}, 4000);
+    if (est.ok && est.data?.tela === 'gerador' && (est.data.campos || []).some((c) => temValor(c.valor))) tab = null;
+  }
+  if (!tab) tab = await abaDoHub('copycom', { ativar: false, nova: true });
+
+  const lista = await hubCall(tab, 'copycom', 'copycom.listar');
+  if (!lista.ok) return { ok: false, error: lista.error };
+
+  const escolha = await CapiGemini.askCopycom({ etapa: 'categoria', relato, categorias: lista.data });
+  const cat = lista.data.find((c) => c.id === escolha?.categoria);
+  if (!cat) return { ok: false, error: 'Não achei no Copycom uma categoria que combine com esse relato. Conte mais detalhes ou diga o nome da categoria.' };
+
+  const sel = await hubCall(tab, 'copycom', 'copycom.selecionar', { categoria: cat.id });
+  if (!sel.ok || sel.data?.ok === false) return { ok: false, error: sel.data?.erro || sel.error };
+
+  const ler = async () => (await hubCall(tab, 'copycom', 'copycom.estado')).data;
+  let est = await ler();
+  const jaEnviados = new Set();
+  // até 2 rodadas: opções que só aparecem depois de marcar outras (mostrarSe) entram na segunda
+  for (let rodada = 0; rodada < 2 && est; rodada++) {
+    const campos = est.campos.filter((c) => c.visivel && !jaEnviados.has(c.id));
+    if (!campos.length) break;
+    campos.forEach((c) => jaEnviados.add(c.id));
+    const r = await CapiGemini.askCopycom({
+      etapa: 'campos', relato, categoria: cat.nome,
+      campos: campos.map(({ id, tipo, rotulo, obrigatorio, valor, opcoes }) => ({ id, tipo, rotulo, obrigatorio, valor, opcoes }))
+    });
+    const ids = new Set(campos.map((c) => c.id));
+    const mapa = Object.fromEntries(Object.entries(r?.campos && typeof r.campos === 'object' ? r.campos : {}).filter(([k]) => ids.has(k)));
+    if (!Object.keys(mapa).length) break;
+    await hubCall(tab, 'copycom', 'copycom.definir', { campos: mapa });
+    est = await ler();
+  }
+  if (!est) return { ok: false, error: 'O Copycom não devolveu o estado da categoria.' };
+
+  const linhas = [`📋 Copycom — ${est.categoria?.nome || cat.nome}`];
+  if (est.semOcorrencia) {
+    linhas.push('🚫 Esta opção NÃO gera ocorrência:', ...(est.avisos || []).map((a) => `${a.rotulo}: ${a.msg}`));
+    return { ok: true, note: linhas.join('\n') };
+  }
+  linhas.push(est.texto ? `\n${est.texto}` : '\n(o relato não deu informação suficiente para preencher o texto)');
+  if (est.pendentes?.length) linhas.push(`\n⚠ Faltam: ${est.pendentes.join(', ')}`);
+  (est.avisos || []).forEach((a) => linhas.push(`ℹ ${a.rotulo}: ${a.msg}`));
+  if (est.naturezas?.length) linhas.push(`\nNaturezas: ${est.naturezas.map((n) => (n.codigo ? `${n.codigo} - ${n.nome}` : n.nome)).join(' | ')}`);
+  linhas.push('\nA aba do Copycom ficou aberta com tudo preenchido, se quiser ajustar. Quer que eu cole no SADE?');
+  return { ok: true, note: linhas.join('\n'), texto: est.texto };
 }
 
 const ACTIONS = {
   async open_site({ site, url }) {
-    const siteEntry = site ? CAPI_CONFIG.SITES[site] : null;
-    const target = url || siteEntry?.url;
-    if (site && siteEntry && !siteEntry.url) {
+    const key = site ? Object.keys(CAPI_CONFIG.SITES).find((k) => k.toLowerCase() === String(site).toLowerCase()) : null;
+    const siteEntry = key ? CAPI_CONFIG.SITES[key] : null;
+    if (site && !siteEntry) return { ok: false, error: `Não conheço o site "${site}".` };
+    if (siteEntry && !siteEntry.url && !url) {
       return {
         ok: false,
-        error: `Link de "${siteEntry.label}" ainda não foi configurado. Peça para preencherem a URL em core.js (CAPI_CONFIG.SITES.${site}).`
+        error: `O link de "${siteEntry.label}" ainda não foi configurado. Peça para preencherem a URL em core.js (CAPI_CONFIG.SITES.${key}).`
       };
     }
+    const target = url || siteEntry?.url;
     if (!target || !isAllowedUrl(target)) return { ok: false, error: 'Site não permitido' };
     const targetUrl = new URL(target);
     if (CAPI_TEAMS_HOSTS.includes(targetUrl.hostname)) return capiTeamsTab({ url: target, navigate: true });
-    const tabs = await chrome.tabs.query({});
-    const existing = tabs.find((t) => {
-      try {
-        return new URL(t.url).hostname === targetUrl.hostname;
-      } catch (_) {
-        return false;
-      }
-    });
+
+    const existing = (await chrome.tabs.query({})).find((t) => hostDe(t.url) === targetUrl.hostname);
     if (existing) {
-      await chrome.tabs.update(existing.id, { active: true, url: target });
-      await chrome.windows.update(existing.windowId, { focused: true });
+      // Nunca navega a aba do SADE/SISCOP: ali pode haver uma ocorrência sendo preenchida. Só leva o usuário até ela.
+      const ehSistema = Boolean(sistemaPorUrl(target) || NOME_SISTEMA[key]);
+      const mesmaPagina = (() => { try { const u = new URL(existing.url); return u.pathname === targetUrl.pathname && u.search === targetUrl.search; } catch (_) { return false; } })();
+      await chrome.tabs.update(existing.id, ehSistema || mesmaPagina ? { active: true } : { active: true, url: target });
+      await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
       return { ok: true, reused: true };
     }
     await chrome.tabs.create({ url: target });
     return { ok: true };
+  },
+
+  async open_teams_chat({ tipo, mensagem }) {
+    const t = ['suporte', 'ideia', 'duvida'].includes(tipo) ? tipo : 'suporte';
+    return capiTeamsChatTab(capiUrlChatSuporte(t, mensagem));
   },
 
   async notify({ title, message }) {
@@ -487,8 +678,8 @@ const ACTIONS = {
     return { ok: await dispatchToTopFrame(tab.id, { type: 'OPEN_BIND_PANEL' }) };
   },
 
-  // Fecha as janelas/painéis DO PRÓPRIO CAPI (chat lateral, mini-chat da bolinha, botões de
-  // colar). Nunca fecha abas ou janelas do navegador em si — isso o operador faz sozinho.
+  // Fecha as janelas/painéis DO PRÓPRIO CAPI (chat lateral, mini-chat da bolinha, botões de colar). Nunca fecha
+  // abas ou janelas do navegador em si — isso o operador faz sozinho.
   async fechar_capi() {
     const tab = await getActiveTab();
     for (const [winId] of sidePanelPorts) closeNativeSidePanel(winId);
@@ -497,21 +688,59 @@ const ACTIONS = {
   },
 
   async search_SANA({ query }) {
-    return queryHubPage('sana', 'SANA_SEARCH', { query }, { keepBackground: true });
+    const tab = await abaDoHub('sana');
+    const r = await hubCall(tab, 'SANA', 'SANA.buscar', { query: String(query || '') }, 20000);
+    if (!r.ok) return { ok: false, error: r.error };
+    if (!r.data.length) return { ok: true, note: 'Nenhum resultado encontrado no SANA para essa busca.' };
+    const resumo = r.data.map((i) => `• [${i.tipo}] ${i.titulo}${i.trecho ? ' — ' + i.trecho : ''}${i.url ? `\n  ${i.url}` : ''}`).join('\n');
+    return { ok: true, note: `Encontrei no SANA:\n${resumo}` };
+  },
+
+  async list_alinhamentos({ limite }) {
+    const tab = await abaDoHub('sana');
+    const r = await hubCall(tab, 'SANA', 'SANA.listar-alinhamentos', { limite }, 20000);
+    if (!r.ok) return { ok: false, error: r.error };
+    if (!r.data.length) return { ok: true, note: 'Ainda não há alinhamentos gerais no SANA.' };
+    const dt = (iso) => { const d = new Date(iso); return Number.isNaN(+d) ? '' : d.toLocaleDateString('pt-BR'); };
+    const linhas = r.data.map((a) => `• ${a.fixado ? '📌 ' : ''}${a.titulo}${dt(a.data) ? ` (${dt(a.data)})` : ''}${a.trecho ? `\n  ${a.trecho}` : ''}\n  ${a.url}`);
+    return { ok: true, note: `Alinhamentos gerais mais recentes:\n${linhas.join('\n')}` };
+  },
+
+  // Publica no SANA. Só roda com "confirmado: true", que o painel do Capi só envia depois do "Sim" do operador.
+  async post_alinhamento({ titulo, texto, fixado }) {
+    const tab = await abaDoHub('sana');
+    const r = await hubCall(tab, 'SANA', 'SANA.criar-alinhamento', { titulo, texto, fixado: Boolean(fixado) }, 20000);
+    if (!r.ok) {
+      await chrome.tabs.update(tab.id, { active: true }).catch(() => {}); // leva até o SANA para ele poder entrar
+      return { ok: false, error: r.error };
+    }
+    return { ok: true, note: `✅ Alinhamento publicado no SANA${r.data?.url ? `:\n${r.data.url}` : '.'}` };
   },
 
   async colar_texto_capi({ texto, somenteTexto }) {
     if (!texto || !String(texto).trim()) return { ok: false, error: 'Sem texto para colar.' };
-    return irParaSade(somenteTexto ? 'capi-so' : 'capi', null, String(texto));
+    return irParaSistema(somenteTexto ? 'capi-so' : 'capi', null, String(texto));
   },
 
   async search_copycom({ query }) {
-    return queryHubPage('copycom', 'COPYCOM_SEARCH', { query }, { keepBackground: true });
+    const tab = await abaDoHub('copycom');
+    const r = await hubCall(tab, 'copycom', 'copycom.buscar', { query: String(query || '') });
+    if (!r.ok) return { ok: false, error: r.error };
+    if (!r.data.length) return { ok: true, note: 'Nenhuma categoria do Copycom tem esse termo.' };
+    const linhas = r.data.slice(0, 8).map((c) => {
+      const ops = (c.hits || []).filter((h) => !h.campo).slice(0, 3).map((h) => h.rotulo);
+      return `• ${c.nome}${ops.length ? ' — ' + ops.join(', ') : ''}`;
+    });
+    return { ok: true, note: `Categorias do Copycom:\n${linhas.join('\n')}` };
   },
 
   async open_copycom({ categoria }) {
-    return queryHubPage('copycom', 'COPYCOM_OPEN', { categoria }, { keepBackground: false });
+    const tab = await abaDoHub('copycom', { ativar: true });
+    const r = await hubCall(tab, 'copycom', 'copycom.selecionar', { categoria: String(categoria || '') });
+    return r.ok && r.data?.ok ? { ok: true, note: `Abri "${r.data.categoria.nome}" no Copycom.` } : { ok: false, error: r.data?.erro || r.error };
   },
+
+  copycom_gerar: copycomGerar,
 
   async check_update() {
     const result = await smartUpdate();
@@ -522,11 +751,25 @@ const ACTIONS = {
   }
 };
 
+// Ações que mexem em dados de verdade: o painel só manda "confirmado: true" depois do "Sim" do operador.
+const ACOES_COM_CONFIRMACAO = new Set(['post_alinhamento']);
+// Resultados que viram parte da conversa (assim "cola isso no SADE" / "resume" funcionam na mensagem seguinte).
+const ACOES_NO_HISTORICO = new Set(['copycom_gerar', 'list_alinhamentos', 'search_SANA', 'search_copycom']);
+
 async function runAction(name, args) {
   const fn = ACTIONS[name];
   if (!fn) return { ok: false, error: `Ação desconhecida: ${name}` };
+  if (ACOES_COM_CONFIRMACAO.has(name) && args?.confirmado !== true) {
+    return { ok: false, precisaConfirmar: true, error: 'Essa ação precisa da sua confirmação: abra o chat completo do Capi (painel lateral) e confirme por lá.' };
+  }
   try {
-    return await fn(args || {});
+    const r = await fn(args || {});
+    if (r?.ok && r.note && ACOES_NO_HISTORICO.has(name)) {
+      const hist = await CapiGemini.loadHistory();
+      hist.push({ role: 'model', text: `[resultado de ${name}]\n${r.note}`.slice(0, 1400) });
+      await CapiGemini.saveHistory(hist);
+    }
+    return r;
   } catch (err) {
     return { ok: false, error: err?.message };
   }
@@ -671,15 +914,21 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'capi-bolinha') alternarBolinha();
   if (info.menuItemId === 'capi-painel-vinculos') abrirPainelVinculosNaAba();
 });
-chrome.runtime.onInstalled.addListener(() => {
-  // "Abrir o chat do Capi" foi removido daqui: o Chrome já coloca um item nativo de "Abrir
-  // painel lateral" no mesmo menu sempre que a extensão declara side_panel — tínhamos os dois,
-  // fazendo a mesma coisa, lado a lado.
-  chrome.contextMenus.create({ id: 'capi-painel-vinculos', title: 'Painel de vínculos (SADE)', contexts: ['action'] }, () => void chrome.runtime.lastError);
-  chrome.contextMenus.create({ id: 'capi-bolinha', title: 'Mostrar/ocultar a indicação (bolinha)', contexts: ['action'] }, () => void chrome.runtime.lastError);
-});
-
 chrome.runtime.onInstalled.addListener(async (details) => {
+  // "Abrir o chat do Capi" não tem item próprio: o Chrome já coloca um de "Abrir painel lateral" no mesmo menu.
+  chrome.contextMenus.create({ id: 'capi-painel-vinculos', title: 'Painel de vínculos (SADE / SISCOP)', contexts: ['action'] }, () => void chrome.runtime.lastError);
+  chrome.contextMenus.create({ id: 'capi-bolinha', title: 'Mostrar/ocultar a indicação (bolinha)', contexts: ['action'] }, () => void chrome.runtime.lastError);
+
+  // Limpeza do antigo Copomplus (site fechado) e migração dos sistemas já aprendidos (antes: lista de hosts do SADE).
+  await chrome.storage.local.remove(['copomplusPayload']);
+  const antigo = await chrome.storage.local.get(['capi_sade_hosts', SISTEMAS_KEY]);
+  if (Array.isArray(antigo.capi_sade_hosts)) {
+    const mapa = { ...(antigo[SISTEMAS_KEY] || {}) };
+    antigo.capi_sade_hosts.forEach((h) => { if (!mapa[h]) mapa[h] = 'sade'; });
+    await chrome.storage.local.set({ [SISTEMAS_KEY]: mapa });
+    await chrome.storage.local.remove('capi_sade_hosts');
+  }
+
   const data = await chrome.storage.local.get(['copycom_output_selector_v1', 'c2s_separator']);
   const updates = {};
   if (!data.copycom_output_selector_v1) updates.copycom_output_selector_v1 = '#saida';
@@ -706,6 +955,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   await aoIniciar();
   await religarTeams();
   await triggerAutoBindOnAllTabs();
+  verificarAcessoAosSites();
 
   if (details.reason === 'update') {
     chrome.notifications.create({
@@ -719,6 +969,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 
 chrome.runtime.onStartup.addListener(async () => {
   await aoIniciar();
+  verificarAcessoAosSites();
   await ensureDefaultImportantSource();
   await syncImportantBadge();
   ensureTeamsNewsTab();
@@ -770,6 +1021,11 @@ chrome.action.onClicked.addListener((tab) => {
 /* Mensagens internas (content script / side panel)                    */
 /* ------------------------------------------------------------------ */
 
+// Só aceita pedidos vindos de uma página do próprio hub (via hub-bridge.js), nunca de outro site.
+function remetenteDoHub(sender) {
+  return sender?.id === chrome.runtime.id && CAPI_CONFIG.HUB_HOSTS.includes(hostDe(sender.tab?.url));
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   switch (msg?.type) {
     case 'SAVE_COPYCOM_TEXT': {
@@ -800,11 +1056,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'OPEN_TEAMS': // só foca a aba, sem recarregar o Teams
       capiTeamsTab({ url: CAPI_CONFIG.TEAMS_NEWS.URL }).then(sendResponse, () => sendResponse({ ok: false }));
       return true;
-    case 'SADE_HERE':
-      if (sender.tab) chrome.storage.session.set({ capi_sade_tab: sender.tab.id });
+    case 'SISTEMA_HERE': // o content script de uma aba do SADE/SISCOP avisa "estou aqui"
+      if (sender.tab) marcarSistema(sender.tab.id, msg.sistema);
       return false;
-    case 'FOCUS_SADE':
-      irParaSade(msg.fonte, sender.tab?.id, msg.texto).then(sendResponse, () => sendResponse({ ok: false }));
+    case 'FOCUS_SISTEMA': // botões SADE / COPYCOM acionados fora da aba do sistema
+      irParaSistema(msg.fonte, sender.tab?.id, msg.texto).then(sendResponse, (err) => sendResponse({ ok: false, error: err?.message }));
+      return true;
+    // ---- pedidos das páginas do hub (via hub-bridge.js) ----
+    case 'HUB_TEAMS_CHAT':
+      if (!remetenteDoHub(sender)) return false;
+      if (!capiUrlChatTeamsValida(msg.url)) { sendResponse({ ok: false, error: 'Link do Teams inválido.' }); return false; }
+      capiTeamsChatTab(msg.url).then(sendResponse, (err) => sendResponse({ ok: false, error: err?.message }));
+      return true;
+    case 'HUB_COLAR':
+      if (!remetenteDoHub(sender)) return false;
+      if (!String(msg.texto || '').trim()) { sendResponse({ ok: false, error: 'Não há texto para colar.' }); return false; }
+      irParaSistema(msg.fonte === 'capi' ? 'capi' : 'copycom', sender.tab?.id, String(msg.texto)).then(sendResponse, (err) => sendResponse({ ok: false, error: err?.message }));
+      return true;
+    case 'HUB_PING':
+      if (!remetenteDoHub(sender)) return false;
+      chrome.storage.local.get(SISTEMA_ATIVO_KEY).then((r) => sendResponse({ ok: true, versao: chrome.runtime.getManifest().version, sistema: r[SISTEMA_ATIVO_KEY] || null }));
       return true;
     case 'OPEN_PANEL_FROM_WEB':
       getActiveTab().then(async (tab) => {
@@ -813,11 +1084,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: await dispatchToTopFrame(tab.id, { type }) });
       });
       return true;
-    case 'SAVE_COPOMPLUS_TEXT': {
-      const payload = { text: String(msg.text || '').trim(), updatedAt: Date.now() };
-      chrome.storage.local.set({ copomplusPayload: payload }, () => sendResponse({ ok: true, payload }));
-      return true;
-    }
     case 'CAPI_TEAMS_NEWS':
       handleTeamsNews(msg.item || {}).then(sendResponse);
       return true;
@@ -868,7 +1134,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Mensagens externas (somente o hub COPOM+, ver manifest.json)           */
+/* Mensagens externas (somente o hub CopHub, ver manifest.json)          */
 /* ------------------------------------------------------------------ */
 
 chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
@@ -886,10 +1152,5 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
     case 'UPDATE_NOW':
       smartUpdate().then(sendResponse);
       return true;
-    case 'SYNC_COPYCOM_NOW': {
-      const payload = { text: String(msg.text || '').trim(), updatedAt: Date.now() };
-      chrome.storage.local.set({ copycomPayload: payload }, () => sendResponse({ ok: true, payload }));
-      return true;
-    }
   }
 });

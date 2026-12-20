@@ -29,25 +29,36 @@ const CAPI_CONFIG = {
   // Allowlist de sites que o Capi pode abrir (ação "open_site").
   // Edite aqui quando tiver a URL definitiva do SADE e dos links "depois".
   SITES: {
+    //PROPRIO
     hub: { label: 'CopHub (início)', url: `${CAPI_HUB_URL}/` },
     copycom: { label: 'Copycom', url: `${CAPI_HUB_URL}/copycom/` },
-    sade: { label: 'SADE', url: 'https://COLOQUE-AQUI-A-URL-DO-SADE/' },
-    copomplus: { label: 'Copomplus (site antigo)', url: 'https://copomplus.vercel.app/' },
     sana: { label: 'SANA (Naturezas, Alinhamentos e QA)', url: `${CAPI_HUB_URL}/sana/` },
+    suporte: { label: 'Suporte do CopHub (dúvidas frequentes)', url: `${CAPI_HUB_URL}/suporte/` },
+    //INDRA
+    indra: {label: 'INDRA', url:'https://login.indraweb.net/logon/LogonPoint/tmindex.html'},
+    adp: {label: 'ADP', url:'https://apps.indraweb.net/prelogon.jsp?app=RECNOADP'},
+    openUniversity: {label: 'OPEN UNIVERSITY', url:'https://openuniversity.csod.com/LMS/catalog/Welcome.aspx?tab_page_id=-67&tab_id=-1'},
+    udemy: {label: 'UDEMY', url:'https://indra.udemy.com/organization/home/'},
+    //PMPR
+    sade: { label: 'SADE', url: 'https://harpya.pm.pr.gov.br/syspm-web/public/home' },
+    siscop: { label: 'SISCOP', url: 'http://siscop03.pmpr.parana/siscopweb/' },
+    pabx: { label: 'PABX', url: 'https://pabxip.copom.pmpr.parana/callcenter/login.php' },
+    //OUTROS
     teams: { label: 'Microsoft Teams (Importante)', url: DEFAULT_IMPORTANT_TEAMS_URL },
-    adp: {
-      label: 'ADP',
-      // Atenção: este link é um SAMLRequest (login.microsoftonline.com) e pode conter
-      // um token com validade curta. Se parar de funcionar, troque pela URL fixa do
-      // portal do ADP (a que aparece na barra de endereço DEPOIS do login), não por
-      // um novo link de login gerado na hora.
-      url:
-        'https://login.microsoftonline.com/7808e005-1489-4374-954b-d3b08f193920/saml2?SAMLRequest=jZHNasMwEIRfxegeyz9KIwvboMQJBFIoSdtDb0LZYoMluVo55PHrOORUKIE9LTvDfLMlKtMPQo6htUf4GQFDdDW9xYqM3gqnsENhlQEUQYuTfD2ILE6EgaDOKigS7ZuK7DhrOOdS5mvGNumaM5avlpJteZYmTbEl0Sd47JytyCSeNIgj7C0GZcO0SrKXRVIsstV7WohkmmWc5%2bzrdvemELsLVORb9Qgkkojgw%2bS0cRZHA%2f4E%2ftJp%2bDgeKtKGMKCgFNHF0OpYnYdYO0NviDhQuA6TlpI7n5jB%2f6ccvAtOu55EO%2bc1zCU9otTlTOGfaUs9UpP6uYwlvZvXJf37n%2foX'
-    },
     pausas: { label: 'Pausas / Alívio', url: 'https://analyst-relief-app.lovable.app' },
-    // "Pedir Férias" e "Pedir Suporte": preencha a URL assim que o time definir.
-    pedir_ferias: { label: 'Pedir Férias', url: '' },
-    pedir_suporte: { label: 'Pedir Suporte', url: '' }
+    pedir_ferias: { label: 'Pedir Férias', url: '' }
+  },
+
+  // Quem atende suporte/ideias/dúvidas no Teams (ação "open_teams_chat" e FAQ de suporte).
+  SUPORTE: {
+    NOME: 'Luis Murilo Castilho',
+    EMAIL: 'lcastilhom@minsait.com',
+    TEAMS_BASE: 'https://teams.cloud.microsoft',
+    MENSAGENS: {
+      suporte: 'Olá, Luis! Preciso de suporte no CopHub/Capi: ',
+      ideia: 'Olá, Luis! Tenho uma ideia para o CopHub/Capi: ',
+      duvida: 'Olá, Luis! Tenho uma dúvida: '
+    }
   },
 
   // Monitoramento do Teams: apenas o canal padrão abaixo e itens marcados como "Importante" geram alertas.
@@ -83,9 +94,8 @@ const CAPI_CONFIG = {
     {
       id: 'suporte_ti',
       keywords: ['suporte', 'chamado', 'problema no sistema'],
-      answer:
-        'Para abrir um chamado de suporte, use o link de "Pedir Suporte" abaixo. Se ainda não houver link configurado, peça para preencherem a URL em core.js (CAPI_CONFIG.SITES.pedir_suporte).',
-      siteKey: 'pedir_suporte'
+      answer: 'Vou abrir o seu Teams no chat com o suporte (Luis Murilo Castilho). Se for dúvida simples, olhe antes as dúvidas frequentes em cophub.vercel.app/suporte 🦫',
+      action: { name: 'open_teams_chat', args: { tipo: 'suporte' } }
     },
     {
       id: 'atalhos',
@@ -113,8 +123,8 @@ const CAPI_CONFIG = {
     },
     {
       id: 'colar_sade',
-      keywords: ['colar no sade', 'colar sade', 'copiar para o sade', 'colar sade cop+', 'colar sade copomplus'],
-      answer: 'Abrindo o painel de colagem rápida para o SADE.',
+      keywords: ['colar no sade', 'colar sade', 'colar no siscop', 'colar siscop', 'copiar para o sade'],
+      answer: 'Abrindo o painel de colagem rápida (SADE / SISCOP).',
       action: { name: 'paste_to_sade' }
     }
   ],
@@ -149,8 +159,8 @@ const CAPI_SHORTCUT_STORAGE_KEY = 'capi_shortcuts_v1';
 const CAPI_SHORTCUT_DEFINITIONS = [
   {
     id: 'toggleQuickBar',
-    label: 'Painel Colar (SADE / Copycom)',
-    description: 'Abre ou fecha o modal rápido de colagem (Colar só SADE / Colar SADE + Copycom).',
+    label: 'Painel Colar (SADE ou SISCOP)',
+    description: 'Abre ou fecha os botões rápidos de colagem (SADE / COPYCOM).',
     defaultBinding: { alt: true, shift: true, ctrl: false, meta: false, code: 'Quote', key: "'" }
   },
   {
@@ -161,21 +171,15 @@ const CAPI_SHORTCUT_DEFINITIONS = [
   },
   {
     id: 'pasteSadeOnly',
-    label: 'Colar só SADE',
-    description: 'Cola apenas os dados do SADE antes do texto já existente na Descrição.',
+    label: 'Colar SADE (só os dados)',
+    description: 'Cola apenas os dados do sistema (SADE ou SISCOP) antes do texto já existente na Descrição.',
     defaultBinding: { alt: true, shift: true, ctrl: false, meta: false, code: 'Digit1', key: '1' }
   },
   {
     id: 'pasteSadeCp',
-    label: 'Colar SADE + Copycom',
-    description: 'Cola os dados do SADE junto com o texto do Copycom na Descrição.',
+    label: 'Colar COPYCOM (dados + texto)',
+    description: 'Cola os dados do sistema (SADE ou SISCOP) junto com o texto do Copycom na Descrição.',
     defaultBinding: { alt: true, shift: true, ctrl: false, meta: false, code: 'Digit2', key: '2' }
-  },
-  {
-    id: 'pasteSadeCopomplus',
-    label: 'Colar SADE + COP+',
-    description: 'Cola os dados do SADE junto com o campo #resultado do antigo site Copomplus (quem ainda usa ele).',
-    defaultBinding: { alt: true, shift: true, ctrl: false, meta: false, code: 'Digit3', key: '3' }
   },
   {
     id: 'toggleAssistant',
@@ -351,13 +355,17 @@ const CAPI_DEFAULT_SERVER_URL = `${CAPI_HUB_URL}/api/capi-api`;
 const CAPI_SHARED_PROMPT = `Você é o Capi, uma capivara assistente simpática e objetiva que ajuda operadores do COPOM.
 Responda SEMPRE em JSON: {"reply": string curta em pt-BR, "actions": [{"name": string, "args": object}]}.
 Ações disponíveis:
-- open_site {site}: site é uma chave de "sites" (ex.: "sade", "copycom", "teams", "sana", "adp", "pausas", "pedir_ferias", "pedir_suporte").
-- paste_to_sade {}: abre o painel rápido para colar o texto do Copycom no SADE.
+- open_site {site}: site é uma chave de "sites" (ex.: "sade", "copycom", "teams", "sana", "adp", "pausas", "suporte", "pedir_ferias").
+- paste_to_sade {}: abre o painel rápido de colar (botões SADE e COPYCOM) — funciona no SADE e no SISCOP, o Capi descobre sozinho qual o operador usa.
 - open_bind_panel {}: abre o painel de vincular campos e atalhos.
 - check_update {}: verifica/instala atualização da extensão.
 - search_SANA {query}: procura por naturezas, alinhamentos ou fichas no SANA — a enciclopédia interna da polícia (abre a aba sozinho se precisar). Use esta ação SEMPRE que o operador fizer uma pergunta de procedimento, dúvida sobre uma natureza ou "como proceder em X", mesmo sem ele dizer a palavra "pesquisar". Monte o {query} combinando TODO o assunto da conversa até aqui, não só a última frase curta do operador — se ele disse "uniformes" e depois só "orientações", busque "orientações uniforme", não "orientações" sozinho. Se a primeira busca não achar nada, tente de novo com outras palavras-chave do mesmo assunto antes de desistir. Se o resultado trouxer um link, inclua-o na sua resposta para o operador poder abrir direto.
 - search_copycom {query}: procura no Copycom categorias E opções dentro das categorias (ex.: "colisão").
 - open_copycom {categoria}: abre o Copycom já na categoria pedida.
+- open_teams_chat {tipo, mensagem}: abre o chat do Teams com o responsável pelo suporte (Luis Murilo Castilho). tipo: "suporte" (algo não funciona), "ideia" (sugestão de melhoria) ou "duvida" (dúvida que você não consegue resolver). {mensagem} é opcional e fica pré-escrita no chat.
+- copycom_gerar {situacao}: o Capi escolhe a categoria no Copycom, preenche as opções e devolve o texto padronizado da ocorrência. Use quando o operador pedir para gerar/montar o texto "do Copycom" (ou "pelo Copycom"). {situacao} = TODO o relato do operador até aqui. Não confunda com a descrição livre escrita por você (regras mais abaixo): só use copycom_gerar quando ele falar em Copycom/categoria padronizada.
+- list_alinhamentos {limite}: lista os alinhamentos gerais mais recentes do SANA (padrão 5).
+- post_alinhamento {titulo, texto, fixado}: publica um alinhamento geral no SANA. O operador SEMPRE confirma na tela antes de publicar — nunca diga que já publicou, diga que está pedindo a confirmação. Só use quando ele pedir explicitamente para publicar/postar/criar um alinhamento e já tiver dado (ou você já tiver redigido com ele) título e texto.
 - fechar_capi {}: fecha o chat lateral, o mini-chat da bolinha e o painel de botões de colar (NUNCA fecha abas ou janelas do navegador em si). Use quando o operador pedir pra fechar "essa janela", "o painel", "o chat" etc. — nesse contexto ele quer dizer as janelas do próprio Capi.
 - colar_texto_capi {texto}: cola a descrição no SADE. Um botão na tela do operador já decide se isso vai sozinho ou junto com os campos normais do SADE — você não escolhe isso, só manda o {texto} pronto; na sua resposta, diga só "vou colar a descrição" sem especificar se vai junto com mais alguma coisa. Só chame quando o operador pedir explicitamente para colar/mandar/enviar pro SADE; nunca cole sem ele pedir.
 - notify {title, message}.
@@ -383,8 +391,21 @@ Quando o operador pedir para você REDIGIR/GERAR a descrição de uma ocorrênci
 8. NUNCA invente dado que o operador não deu (quantidade de suspeitos, placa, cor de roupa, nome, hora etc.) — descreva só o que foi informado. Se faltar algo importante pra descrição fazer sentido (o que aconteceu, onde estão agora), pergunte antes de finalizar, em vez de supor.
 9. Se o operador for contando aos poucos em várias mensagens, vá completando a MESMA descrição (não recomece do zero a cada mensagem) até ele pedir a versão final ou pedir pra colar.`;
 
+// Preenchimento do Copycom (ação copycom_gerar). Mesmo texto do backend api/capi-api.js (SYSTEM_COPYCOM).
+const CAPI_COPYCOM_PROMPT = `Você preenche o formulário do COPYCOM (gerador de textos de ocorrências do COPOM/190) a partir do relato de um operador.
+Responda SOMENTE em JSON, sem texto fora dele. Regras gerais:
+- NUNCA invente dado que o relato não trouxe (nomes, placas, quantidades, horários). Se não há informação para um campo, não o inclua.
+- Use exatamente os "id" dos campos e, nos campos com "opcoes", exatamente o "valor" da opção escolhida.
+- Tipos: texto/area -> string; numero -> número; data -> "AAAA-MM-DD"; hora -> "HH:MM"; checkbox -> true/false; lista/radio -> "valor" da opção; multi -> lista de "valor".
+Etapa "categoria": receberá {"relato": string, "categorias": [{"id","nome","descricao"}]} e deve responder {"categoria": "<id da categoria que melhor combina>"} (ou {"categoria": null} se nenhuma servir).
+Etapa "campos": receberá {"relato": string, "categoria": string, "campos": [{"id","tipo","rotulo","obrigatorio","valor","opcoes"}]} e deve responder {"campos": {"<id>": <valor>}} só com os campos que o relato permite preencher.`;
+
 const CAPI_ALLOWED_ACTIONS = new Set([
   'open_site',
+  'open_teams_chat',
+  'copycom_gerar',
+  'list_alinhamentos',
+  'post_alinhamento',
   'notify',
   'paste_to_sade',
   'open_bind_panel',
@@ -570,6 +591,39 @@ async function capiCallServerGemini(settings, messages, sites, hasCopycomText) {
   return capiNormalizeOutput(data);
 }
 
+// Chamada "estruturada" usada pela ação copycom_gerar (só no background): devolve o JSON da etapa.
+async function capiAskCopycomLocal(payload) {
+  const settings = await capiLoadGeminiSettings();
+  const texto = JSON.stringify(payload).slice(0, 24000);
+  if (settings.apiKey) {
+    const model = String(settings.model || CAPI_DEFAULT_MODEL).trim() || CAPI_DEFAULT_MODEL;
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: CAPI_COPYCOM_PROMPT }] },
+          contents: [{ role: 'user', parts: [{ text: texto }] }],
+          generationConfig: { responseMimeType: 'application/json' }
+        })
+      }
+    );
+    if (!res.ok) throw new Error(`Gemini API: HTTP ${res.status}`);
+    const data = await res.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const raw = parts.find((p) => p?.text && !p.thought)?.text || parts.find((p) => p?.text)?.text || '{}';
+    try { return JSON.parse(raw); } catch (_) { return {}; }
+  }
+  const res = await fetch(settings.serverUrl || CAPI_DEFAULT_SERVER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'copycom', payload })
+  }).catch(() => null);
+  if (!res || !res.ok) throw new Error(`O servidor de IA não respondeu${res ? ` (HTTP ${res.status})` : ''}. Tente de novo ou use sua própria chave na aba Configurações.`);
+  return res.json();
+}
+
 async function capiAskGeminiLocal(messages) {
   const settings = await capiLoadGeminiSettings();
   const cfg = capiGetConfig();
@@ -603,7 +657,8 @@ const CapiGemini = {
   saveSettings: capiSaveGeminiSettings,
   loadHistory: capiLoadChatHistory,
   saveHistory: capiSaveChatHistory,
-  askGemini: capiAskGemini
+  askGemini: capiAskGemini,
+  askCopycom: capiAskCopycomLocal   // só no background (service worker)
 };
 
 const CapiFAQ = {

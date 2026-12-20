@@ -8,16 +8,27 @@
   if (IS_TOP) globalThis.capiToggle = () => { try { toggleAssistantPanel(); } catch (e) { console.error('[Capi] Erro ao abrir o chat:', e); } };
 
   try {
-  // Páginas do hub CopHub (hosts em CAPI_CONFIG.HUB_HOSTS): /copycom = gerador de textos, /sida = naturezas/QA.
+  // Páginas do hub CopHub (hosts em CAPI_CONFIG.HUB_HOSTS): /copycom = gerador de textos, /sana = naturezas/QA/alinhamentos.
   const HUB_HOSTS = (window.CAPI_CONFIG && window.CAPI_CONFIG.HUB_HOSTS) || ['cophub.vercel.app', 'localhost', '127.0.0.1'];
   const IS_HUB = HUB_HOSTS.includes(location.hostname);
   const IS_COPYCOM = IS_HUB && /^\/copycom(\/|$)/.test(location.pathname);
   const IS_SANA = IS_HUB && /^\/sana(\/|$)/.test(location.pathname);
-  // Site antigo (ainda em uso por quem não migrou): https://copomplus.vercel.app/ — captura o #resultado dele.
-  const IS_COPOMPLUS = location.hostname === 'copomplus.vercel.app';
 
-  // Ponte com as páginas do hub: window.postMessage({source:'capi', id, type, ...}) -> {source:<'copycom'|'sida'>, id, ok, data|error}.
-  // (A página só aceita mensagens da própria janela, ou seja, deste content script.)
+  // Sistemas de registro de ocorrência onde o Capi cola: SADE e SISCOP (funcionam quase igual).
+  const SISTEMAS = { sade: 'SADE', siscop: 'SISCOP' };
+  // Reconhece pelo endereço/título; o que o usuário escolher (ou o Capi aprender) em capi_sistemas manda mais.
+  function sistemaPorUrl(url = location.href, titulo = document.title) {
+    let alvo = String(titulo || '');
+    try { const u = new URL(url); alvo += ` ${u.hostname} ${u.pathname}`; } catch (_) { alvo += ` ${url}`; }
+    alvo = alvo.toLowerCase();
+    if (/siscop/.test(alvo)) return 'siscop';
+    if (/\bsade\b|harpya|syspm/.test(alvo)) return 'sade';
+    return null;
+  }
+
+  // Ponte com as páginas do hub: window.postMessage({source:'capi', id, type, ...}) -> {source:<'copycom'|'SANA'>, id, ok, data|error}.
+  // (A página só aceita mensagens da própria janela, ou seja, deste content script.) O background pede as operações
+  // por aqui (mensagem HUB_CALL) e monta as respostas.
   function pageCall(source, type, payload = {}, timeout = 6000) {
     return new Promise((resolve) => {
       const id = `capi-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -28,37 +39,17 @@
         cleanup();
         resolve(m.ok ? { ok: true, data: m.data } : { ok: false, error: m.error || 'Falhou.' });
       };
-      const timer = setTimeout(() => { cleanup(); resolve({ ok: false, error: 'A página não respondeu (ela terminou de carregar?).' }); }, timeout);
+      const timer = setTimeout(() => { cleanup(); resolve({ ok: false, semResposta: true, error: 'A página não respondeu (ela terminou de carregar?).' }); }, timeout);
       window.addEventListener('message', onMsg);
       window.postMessage({ source: 'capi', id, type, ...payload }, location.origin);
     });
   }
 
-  async function runSidaSearch(query) {
-    const r = await pageCall('SANA', 'SANA.buscar', { query: String(query || '') });
-    if (!r.ok) return { ok: false, error: r.error };
-    if (!r.data.length) return { ok: true, note: 'Nenhum resultado encontrado no SANA para essa busca.' };
-    const resumo = r.data.map((i) => `• [${i.tipo}] ${i.titulo}${i.trecho ? ' — ' + i.trecho : ''}${i.url ? `\n  ${i.url}` : ''}`).join('\n');
-    return { ok: true, note: `Encontrei no SANA:\n${resumo}` };
-  }
-
-  async function runCopycomSearch(query) {
-    const r = await pageCall('copycom', 'copycom.buscar', { query: String(query || '') });
-    if (!r.ok) return { ok: false, error: r.error };
-    if (!r.data.length) return { ok: true, note: 'Nenhuma categoria do Copycom tem esse termo.' };
-    const linhas = r.data.slice(0, 8).map((c) => {
-      const ops = (c.hits || []).filter((h) => !h.campo).slice(0, 3).map((h) => h.rotulo);
-      return `• ${c.nome}${ops.length ? ' — ' + ops.join(', ') : ''}`;
-    });
-    return { ok: true, note: `Categorias do Copycom:\n${linhas.join('\n')}` };
-  }
-
-  async function runCopycomOpen(categoria) {
-    const r = await pageCall('copycom', 'copycom.selecionar', { categoria: String(categoria || '') });
-    return r.ok && r.data?.ok ? { ok: true, note: `Abri "${r.data.categoria.nome}" no Copycom.` } : { ok: false, error: r.data?.erro || r.error };
-  }
-
-  const STORAGE_KEY_BINDINGS = 'sade_bindings_v5';
+  const STORAGE_KEY_BINDINGS = 'capi_bindings_v6';       // { sade: {...campos}, siscop: {...campos} }
+  const LEGACY_KEY_BINDINGS = 'sade_bindings_v5';        // formato antigo (um conjunto só) — migrado para o 'sade'
+  const SISTEMAS_KEY = 'capi_sistemas';                  // { [hostname]: 'sade' | 'siscop' }
+  const SISTEMA_ATIVO_KEY = 'capi_sistema_ativo';
+  const QUICKBAR_UI_KEY = 'capi_quickbar_ui';           // { x, y, scale } dos botões de colar
   const STORAGE_KEY_MANUAL_DEBUG = 'sade_manual_debug_v1';
   const STORAGE_KEY_COPYCOM_BINDING = 'copycom_output_selector_v1';
   const STORAGE_KEY_SEPARATOR = 'c2s_separator';
@@ -184,12 +175,18 @@
   let chatDrawerEl = null;
 
   let currentTheme = 'light';   // 'light' | 'dark' — igual ao tema do hub (chave capi_theme, sincronizada pelas páginas do hub)
-  let bindings = {};
+  let bindingsAll = {};     // bindings de todos os sistemas
+  let bindings = {};        // bindings do sistema desta página
+  let meuSistema = null;    // 'sade' | 'siscop' | null (esta página não é um sistema conhecido)
+  let sistemasAprendidos = {};
+  let sistemaAtivoGlobal = null;
+  let quickUi = { x: null, y: null, scale: 1 };
+  let resolverStorage;
+  const storagePronto = new Promise((r) => { resolverStorage = r; });
   let manualDebugInfo = null;
   let copycomBinding = '#saida';
   let separator = ' | ';
   let copycomText = '';
-  let copomplusText = '';
   let shortcutsMap = Shortcuts ? Shortcuts.getDefaultMap() : {};
   let recordingShortcutId = null;
 
@@ -197,7 +194,6 @@
   let renderManualDebugFn = null;
   let renderShortcutsUiFn = null;
   let refreshCopycomFn = null;
-  let refreshCopomplusFn = null;
   let syncSeparatorUiFn = null;
   let syncShortcutBadgesFn = null;
   let syncDrawerGeminiStatusFn = null;
@@ -715,7 +711,20 @@
     ].join('\n');
   }
 
-  function autoDetectSadeFields() {
+  // Grava SÓ o conjunto do sistema desta página, sem apagar o do outro (lê antes de escrever).
+  function persistBindings(cb) {
+    const slot = meuSistema || 'sade';
+    const snapshot = { ...bindings };   // foto do que se quer gravar AGORA (um onChanged no meio não pode apagá-la)
+    chrome.storage.local.get(STORAGE_KEY_BINDINGS, (r) => {
+      bindingsAll = { ...(r[STORAGE_KEY_BINDINGS] || {}), [slot]: snapshot };
+      chrome.storage.local.set({ [STORAGE_KEY_BINDINGS]: bindingsAll }, cb);
+    });
+  }
+
+  // force=true: pedido explícito do usuário (painel). Sem isso, só roda em páginas já reconhecidas como SADE/SISCOP —
+  // antes rodava em TODO site e podia vincular (e gravar) campos de qualquer formulário "nome/telefone" por aí.
+  function autoDetectSadeFields(force = false) {
+    if (!meuSistema && !force) return 0;
     let mapped = 0;
 
     for (const key of Object.keys(bindings)) {
@@ -723,6 +732,8 @@
         delete bindings[key];
       }
     }
+
+    if (SADE_FIELDS.every((f) => bindings[f.key])) return 0;   // tudo vinculado: nada a escanear
 
     const usedEls = new Set(
       Object.values(bindings)
@@ -784,35 +795,54 @@
     }
 
     if (mapped > 0) {
-      chrome.storage.local.set({ [STORAGE_KEY_BINDINGS]: bindings }, () => {
-        if (renderBindingsFn) renderBindingsFn();
-      });
-      aprenderComoSiteSade();
+      persistBindings(() => { if (renderBindingsFn) renderBindingsFn(); });
+      // só "aprende" o site quando parece mesmo um formulário de ocorrência (descrição + vários campos)
+      if (bindings.descricao && Object.keys(bindings).length >= 3) aprenderComoSiteSade();
     } else if (renderBindingsFn) {
       renderBindingsFn();
     }
     return mapped;
   }
 
-  // Vigiar o DOM inteiro (iframes + MutationObserver) é caro — e sem a URL real do SADE
-  // configurada, a única forma de saber "isto é o SADE" é constatar na prática (campos
-  // batendo aqui). Uma vez constatado, LEMBRA este site e só então liga a vigília contínua
-  // nele; em qualquer outro site, só roda a detecção avulsa (uma vez, bem mais barata).
-  let capiEhHostSade = false;
+  // Vigiar o DOM inteiro (iframes + MutationObserver) é caro: só liga em páginas reconhecidas como SADE/SISCOP
+  // (pelo endereço, pelo que o Capi aprendeu ou pelo que o usuário escolheu no painel de vínculos).
   let capiVigiaLigada = false;
-  function aprenderComoSiteSade() {
-    if (capiEhHostSade) return;
-    capiEhHostSade = true;
-    chrome.storage.local.get('capi_sade_hosts', ({ capi_sade_hosts }) => {
-      const hosts = Array.isArray(capi_sade_hosts) ? capi_sade_hosts : [];
-      if (!hosts.includes(location.hostname)) {
-        chrome.storage.local.set({ capi_sade_hosts: [...hosts, location.hostname].slice(-10) });
-      }
+  function ligarVigiaSeSistema() {
+    if (!meuSistema || !IS_TOP || IS_COPYCOM || capiVigiaLigada) return;
+    capiVigiaLigada = true;
+    watchDomAndIframesForAutoBind();
+  }
+
+  function gravarSistemaDoHost(sistema) {
+    chrome.storage.local.get(SISTEMAS_KEY, (r) => {
+      const mapa = { ...(r[SISTEMAS_KEY] || {}) };
+      if (sistema) mapa[location.hostname] = sistema; else delete mapa[location.hostname];
+      sistemasAprendidos = mapa;
+      chrome.storage.local.set({ [SISTEMAS_KEY]: mapa });
     });
-    if (!capiVigiaLigada && IS_TOP && !IS_COPYCOM && !IS_COPOMPLUS) {
-      capiVigiaLigada = true;
-      watchDomAndIframesForAutoBind();
-    }
+  }
+
+  function aprenderComoSiteSade() {
+    if (!meuSistema) meuSistema = sistemaPorUrl() || 'sade';
+    if (sistemasAprendidos[location.hostname] !== meuSistema) gravarSistemaDoHost(meuSistema);
+    ligarVigiaSeSistema();
+    anunciarSistema();
+  }
+
+  // Avisa o background "esta aba é o SADE/SISCOP" (ele escolhe a aba certa quando os botões são usados em outra aba).
+  function anunciarSistema() {
+    if (!IS_TOP || !meuSistema) return;
+    try { chrome.runtime.sendMessage({ type: 'SISTEMA_HERE', sistema: meuSistema }).catch?.(() => {}); } catch (_) {}
+  }
+
+  // Troca o sistema desta página (painel de vínculos): '' = automático (pelo endereço).
+  function definirSistemaManual(valor) {
+    gravarSistemaDoHost(valor || null);
+    meuSistema = valor || sistemaPorUrl() || null;
+    bindings = { ...(bindingsAll[meuSistema || 'sade'] || {}) };
+    if (meuSistema) { anunciarSistema(); ligarVigiaSeSistema(); autoDetectSadeFields(true); }
+    if (renderBindingsFn) renderBindingsFn();
+    if (syncShortcutBadgesFn) syncShortcutBadgesFn();
   }
 
   /* ------------------------------------------------------------------ */
@@ -902,21 +932,28 @@
   /* Shadow DOM & Modais Arrastáveis                                     */
   /* ------------------------------------------------------------------ */
 
-  function makeDraggable(el, handleEl) {
+  // onEnd(rect): chamado ao soltar depois de ter movido (usado para lembrar a posição dos botões de colar).
+  function makeDraggable(el, handleEl, onEnd) {
     let dragging = false;
+    let moved = false;
     let startX = 0;
     let startY = 0;
     let origLeft = 0;
     let origTop = 0;
+    let w = 0;
+    let h = 0;
 
     handleEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || e.target.closest('button, .close-btn')) return;
-      const rect = el.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();   // já considera a escala (transform) do elemento
       dragging = true;
+      moved = false;
       startX = e.clientX;
       startY = e.clientY;
       origLeft = rect.left;
       origTop = rect.top;
+      w = rect.width;
+      h = rect.height;
       el.style.left = `${origLeft}px`;
       el.style.top = `${origTop}px`;
       el.style.right = 'auto';
@@ -927,15 +964,15 @@
 
     handleEl.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
-      const maxLeft = Math.max(0, window.innerWidth - el.offsetWidth);
-      const maxTop = Math.max(0, window.innerHeight - el.offsetHeight);
-      el.style.left = `${Math.min(Math.max(0, origLeft + dx), maxLeft)}px`;
-      el.style.top = `${Math.min(Math.max(0, origTop + dy), maxTop)}px`;
+      moved = true;
+      const maxLeft = Math.max(0, window.innerWidth - w);
+      const maxTop = Math.max(0, window.innerHeight - h);
+      el.style.left = `${Math.min(Math.max(0, origLeft + e.clientX - startX), maxLeft)}px`;
+      el.style.top = `${Math.min(Math.max(0, origTop + e.clientY - startY), maxTop)}px`;
     });
 
     const endDrag = () => {
+      if (dragging && moved && onEnd) onEnd(el.getBoundingClientRect());
       dragging = false;
     };
     handleEl.addEventListener('pointerup', endDrag);
@@ -987,12 +1024,27 @@
       #quick-bar {
         position: fixed; bottom: 10px; right: 10px;
         width: 215px; max-width: calc(100vw - 20px);
+        /* tamanho ajustável pelo usuário: --qs vem do capi_quickbar_ui; a origem no canto superior esquerdo
+           mantém left/top iguais à posição que o usuário vê na tela */
+        transform: scale(var(--qs, 1)); transform-origin: top left;
         background: transparent; color: var(--txt); font-size: 10.5px;
         z-index: 2147483647; padding: 4px; display: none; flex-direction: column;
-        align-items: stretch; gap: 5px; pointer-events: auto; cursor: grab;
+        align-items: stretch; gap: 5px; pointer-events: auto; cursor: grab; touch-action: none;
       }
       #quick-bar:active { cursor: grabbing; }
-      #quick-bar.horizontal { width: auto; cursor: default; }
+      #quick-bar.horizontal { width: auto; cursor: grab; }
+      #quick-bar .qb-grip {
+        display: flex; align-items: center; justify-content: space-between; gap: 4px;
+        align-self: flex-start; padding: 1px 4px; border-radius: 999px;
+        background: var(--bg-card); border: 1px solid var(--line-soft); color: var(--mut);
+        font-size: 10px; line-height: 1.2; opacity: .5; transition: opacity .15s; user-select: none;
+      }
+      #quick-bar:hover .qb-grip, #quick-bar:focus-within .qb-grip { opacity: 1; }
+      #quick-bar .qb-mini {
+        background: transparent; color: var(--txt2); padding: 0 5px; font-size: 12px; line-height: 1.2;
+        border-radius: 4px; box-shadow: none;
+      }
+      #quick-bar .qb-mini:hover { background: var(--bg-sub); }
       #quick-bar .quick-botoes { display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
       #quick-bar .quick-botoes button { pointer-events: auto; box-shadow: 0 2px 10px #0004; }
       #quick-bar.horizontal .quick-botoes { flex-direction: row; flex-wrap: wrap; }
@@ -1310,36 +1362,6 @@
   /* Sincronização Copycom e Colagem no SADE                            */
   /* ------------------------------------------------------------------ */
 
-  function readCopomplusOutputElement() {
-    const el = document.querySelector('#resultado, [data-capi="texto-gerado"], textarea, [contenteditable="true"]');
-    return el ? readElementValue(el) : '';
-  }
-
-  function saveCopomplusTextIfChanged(rawText) {
-    const clean = stripLineBreaks(rawText);
-    if (!clean || clean === copomplusText) return;
-    copomplusText = clean;
-    chrome.runtime.sendMessage({ type: 'SAVE_COPOMPLUS_TEXT', text: clean }, () => {
-      if (refreshCopomplusFn) refreshCopomplusFn();
-    });
-  }
-
-  function syncCopomplusIfPresent() {
-    if (!IS_COPOMPLUS) return;
-    const text = readCopomplusOutputElement();
-    if (text) saveCopomplusTextIfChanged(text);
-  }
-
-  function getLatestCopomplusText() {
-    return new Promise((resolve) => {
-      chrome.storage.local.get('copomplusPayload', (res) => {
-        const stored = stripLineBreaks(res.copomplusPayload?.text || '');
-        if (stored) { copomplusText = stored; resolve(stored); return; }
-        resolve(stripLineBreaks(copomplusText || ''));
-      });
-    });
-  }
-
   function readCopycomOutputElement() {
     const boundDesc = copycomBinding || '#saida';
     const el =
@@ -1484,38 +1506,52 @@
     return applyCase(`${sadeBlock}${sep}${cleanedExisting}`);
   }
 
-  async function transferToDescricao(fonte = 'copycom', remoto = false, textoCapi = '') {
-    autoDetectSadeFields();
-    const incluiExtra = fonte !== 'sade';
+  const nomeSistema = (k) => SISTEMAS[k || meuSistema || sistemaAtivoGlobal] || 'SADE';
 
-    const descEl = bindings.descricao ? queryElementByDescriptor(bindings.descricao) : null;
-    if (!descEl) {
-      const ir = remoto ? null : await chrome.runtime.sendMessage({ type: 'FOCUS_SADE', fonte, texto: textoCapi }).catch(() => null);
-      if (!ir?.ok) showToast(ir?.error || 'Não achei o SADE. Abra a aba dele e peça ao Capi para vincular os campos.');
-      return;
+  // fonte: 'sade' (só os dados do sistema, antes do texto que já está na descrição) | 'copycom' (dados + texto do
+  // Copycom — o passado em textoExtra ou, se vazio, o último gerado) | 'capi' (dados + texto) | 'capi-so' (só a descrição).
+  // Em uma aba que NÃO é o SADE/SISCOP, o Capi leva o usuário até a aba do sistema que ele está usando e cola lá.
+  async function transferToDescricao(fonte = 'copycom', remoto = false, textoExtra = '') {
+    await storagePronto;   // quando chamado de fora logo após injetar, espera ler os vínculos salvos
+    let descEl = null;
+    if (meuSistema) {
+      autoDetectSadeFields();
+      descEl = bindings.descricao ? queryElementByDescriptor(bindings.descricao) : null;
     }
-    chrome.runtime.sendMessage({ type: 'SADE_HERE' }).catch(() => {});
+    if (!descEl) {
+      if (remoto) {
+        const msg = `Não achei o campo de descrição do ${nomeSistema()}. Abra o painel de vínculos e vincule os campos.`;
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+      const ir = await chrome.runtime.sendMessage({ type: 'FOCUS_SISTEMA', fonte, texto: textoExtra }).catch(() => null);
+      if (!ir?.ok) showToast(ir?.error || 'Não achei o SADE nem o SISCOP. Abra a aba do sistema e tente de novo.');
+      return ir || { ok: false };
+    }
+    anunciarSistema();
+    const nome = nomeSistema();
 
     // "Só a descrição": substitui o campo pelo texto da Capi, sem juntar nome/endereço/etc.
     if (fonte === 'capi-so') {
       clearElementValue(descEl);
-      writeElementValue(descEl, applyCase(stripLineBreaks(String(textoCapi || ''))));
+      writeElementValue(descEl, applyCase(stripLineBreaks(String(textoExtra || ''))));
       showToast('Colada só a descrição da Capi!');
-      return;
+      return { ok: true, sistema: meuSistema };
     }
 
-    const latestExtra = fonte === 'copomplus' ? await getLatestCopomplusText()
-      : fonte === 'copycom' ? await getLatestCopycomText()
-      : fonte === 'capi' ? stripLineBreaks(String(textoCapi || ''))
+    const latestExtra = fonte === 'copycom'
+      ? (textoExtra ? stripLineBreaks(String(textoExtra)) : await getLatestCopycomText())
+      : fonte === 'capi' ? stripLineBreaks(String(textoExtra || ''))
       : '';
     const newParts = buildFormattedParts(fonte, latestExtra);
     if (!newParts.length) {
       showToast('Nenhum dado para colar.');
-      return;
+      return { ok: false, error: 'Nenhum dado para colar (os campos do sistema estão vazios?).' };
     }
 
     const sep = formatSeparator(separator);
     const savedExistingText = readElementValue(descEl);
+    const incluiExtra = fonte !== 'sade';
 
     const finalOutput = incluiExtra
       ? applyCase(newParts.join(sep).trim())
@@ -1524,8 +1560,13 @@
     clearElementValue(descEl);
     writeElementValue(descEl, finalOutput);
 
-    const legendas = { sade: 'Colado SÓ SADE antes do texto!', copycom: 'Colado SADE + Copycom!', copomplus: 'Colado SADE + COP+!', capi: 'Colado SADE + texto da Capi!' };
+    const legendas = {
+      sade: `Colados os dados do ${nome} antes do texto!`,
+      copycom: `Colado ${nome} + Copycom!`,
+      capi: `Colado ${nome} + texto da Capi!`
+    };
     showToast(legendas[fonte] || 'Colado!');
+    return { ok: true, sistema: meuSistema };
   }
 
   /* ------------------------------------------------------------------ */
@@ -1788,11 +1829,10 @@
   function toggleQuickBarModal() {
     const q = buildQuickBar();
     if (bindPanelEl) bindPanelEl.style.display = 'none';
-    if (!IS_COPYCOM) autoDetectSadeFields();
-    if (IS_COPYCOM) syncCopycomIfPresent();
+    if (IS_COPYCOM) syncCopycomIfPresent(); else autoDetectSadeFields();
     const isHidden = !q.style.display || q.style.display === 'none';
-    if (isHidden) resetToBottomRight(q);
     q.style.display = isHidden ? 'flex' : 'none';
+    if (isHidden) posicionarQuickBar();   // precisa estar visível para medir; lembra onde o usuário deixou
   }
 
   function toggleBindPanelModal() {
@@ -1810,8 +1850,10 @@
   // restante do arquivo (a partir daqui, o próprio chat) de continuar sendo definido.
   try {
     if (IS_TOP) {
-      chrome.runtime.onMessage.addListener((msg) => {
-        if (msg?.type === 'DO_PASTE') transferToDescricao(msg.fonte, true, msg.texto);
+      chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+        if (msg?.type !== 'DO_PASTE') return;
+        transferToDescricao(msg.fonte, true, msg.texto).then(sendResponse, (e) => sendResponse({ ok: false, error: e?.message || String(e) }));
+        return true;   // resposta assíncrona: o background mostra o erro (ou o sucesso) para quem pediu
       });
     }
   } catch (e) {
@@ -1860,9 +1902,6 @@
       case 'pasteSadeCp':
         transferToDescricao('copycom');
         break;
-      case 'pasteSadeCopomplus':
-        transferToDescricao('copomplus');
-        break;
       case 'toggleAssistant':
         toggleAssistantPanel();
         break;
@@ -1884,50 +1923,114 @@
   // Aplica a orientação salva (vertical/horizontal) sempre que o painel existir — chamada na
   // criação e de novo se a pessoa mudar isso nas Preferências do painel lateral.
   function aplicarDirecaoQuickBar(horizontal) {
-    if (quickBarEl) quickBarEl.classList.toggle('horizontal', Boolean(horizontal));
+    if (quickBarEl) { quickBarEl.classList.toggle('horizontal', Boolean(horizontal)); posicionarQuickBar(); }
+  }
+
+  // Posição e tamanho dos botões de colar: o usuário arrasta (pela barrinha ou pelo espaço entre os botões) e
+  // aumenta/diminui (− +, ou Ctrl + roda do mouse); fica salvo e vale em todas as abas.
+  const QB_ESCALA_MIN = 0.6;
+  const QB_ESCALA_MAX = 2;
+  const clampNum = (n, min, max) => Math.min(Math.max(n, min), max);
+
+  function salvarQuickUi() {
+    chrome.storage.local.set({ [QUICKBAR_UI_KEY]: { x: quickUi.x, y: quickUi.y, scale: quickUi.scale } });
+  }
+
+  function posicionarQuickBar() {
+    const q = quickBarEl;
+    if (!q || q.style.display === 'none') return;
+    q.style.setProperty('--qs', String(quickUi.scale));
+    const r = q.getBoundingClientRect();
+    let x = quickUi.x;
+    let y = quickUi.y;
+    if (typeof x !== 'number' || typeof y !== 'number') {   // padrão: canto inferior direito
+      x = window.innerWidth - r.width - 10;
+      y = window.innerHeight - r.height - 10;
+    }
+    q.style.left = `${clampNum(x, 0, Math.max(0, window.innerWidth - r.width))}px`;
+    q.style.top = `${clampNum(y, 0, Math.max(0, window.innerHeight - r.height))}px`;
+    q.style.right = 'auto';
+    q.style.bottom = 'auto';
+  }
+
+  function mudarEscalaQuickBar(delta) {
+    quickUi.scale = Math.round(clampNum(quickUi.scale + delta, QB_ESCALA_MIN, QB_ESCALA_MAX) * 100) / 100;
+    posicionarQuickBar();
+    salvarQuickUi();
+  }
+
+  function restaurarQuickBar() {
+    quickUi = { x: null, y: null, scale: 1 };
+    posicionarQuickBar();
+    salvarQuickUi();
   }
 
   function buildQuickBar() {
     mountShadowHost();
     if (quickBarEl) return quickBarEl;
 
-    // Sem título, sem botão de fechar/orientação aqui dentro — o operador já sabe o que é isso,
-    // e esses controles agora moram no painel lateral (aba Configurações), pra sobrar o máximo
-    // de tela possível pra página por trás. Fundo transparente: só os botões aparecem de verdade.
+    // Fundo transparente: só os botões aparecem de verdade. A barrinha de cima (mover / tamanho) fica discreta
+    // e só ganha destaque com o mouse por cima. Orientação (vertical/horizontal) mora nas Configurações do painel lateral.
     quickBarEl = document.createElement('div');
     quickBarEl.id = 'quick-bar';
-
     chrome.storage.local.get('capi_quickbar_dir', (res) => aplicarDirecaoQuickBar(res.capi_quickbar_dir === 'horizontal'));
 
-    // Só os 3 botões — preview do Copycom/COP+ e o separador moraram para o painel de Vínculos (duplo clique).
+    const grip = document.createElement('div');
+    grip.className = 'qb-grip';
+    grip.title = 'Arraste para mover • − + muda o tamanho • ⟲ volta ao padrão';
+    const alca = document.createElement('span');
+    alca.textContent = '⠿ mover';
+    const mini = (txt, titulo, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'qb-mini';
+      b.textContent = txt;
+      b.title = titulo;
+      b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+      return b;
+    };
+    grip.append(
+      alca,
+      mini('−', 'Diminuir os botões', () => mudarEscalaQuickBar(-0.1)),
+      mini('+', 'Aumentar os botões', () => mudarEscalaQuickBar(0.1)),
+      mini('⟲', 'Posição e tamanho padrão', restaurarQuickBar)
+    );
+
     const botoesBox = document.createElement('div');
     botoesBox.className = 'quick-botoes';
 
-    const btnPasteWithCp = makeBtn('', '#16a34a');
-    btnPasteWithCp.addEventListener('click', () => transferToDescricao('copycom'));
+    // Dois botões só. O primeiro mostra SADE ou SISCOP (o que o operador estiver usando); em qualquer aba,
+    // se o sistema estiver aberto em outra, o Capi leva até lá.
+    const btnCopycom = makeBtn('', '#16a34a');
+    btnCopycom.addEventListener('click', () => transferToDescricao('copycom'));
 
-    const btnPasteOnlySade = makeBtn('', 'var(--btn)');
-    btnPasteOnlySade.addEventListener('click', () => transferToDescricao('sade'));
+    const btnSistema = makeBtn('', 'var(--btn)');
+    btnSistema.addEventListener('click', () => transferToDescricao('sade'));
 
-    const btnPasteCopomplus = makeBtn('', '#7c3aed');
-    btnPasteCopomplus.addEventListener('click', () => transferToDescricao('copomplus'));
-
-    botoesBox.append(btnPasteOnlySade, btnPasteWithCp, btnPasteCopomplus);
+    botoesBox.append(btnSistema, btnCopycom);
 
     syncShortcutBadgesFn = () => {
       if (!Shortcuts) return;
-      const scCp = Shortcuts.formatShortcut(shortcutsMap.pasteSadeCp);
-      const scSade = Shortcuts.formatShortcut(shortcutsMap.pasteSadeOnly);
-      const scCopomplus = Shortcuts.formatShortcut(shortcutsMap.pasteSadeCopomplus);
-      btnPasteWithCp.innerHTML = `SADE + COPYCOM <span class="kbd-hint">${scCp}</span>`;
-      btnPasteOnlySade.innerHTML = `SÓ SADE <span class="kbd-hint">${scSade}</span>`;
-      btnPasteCopomplus.innerHTML = `SADE + COP+ <span class="kbd-hint">${scCopomplus}</span>`;
+      const nome = nomeSistema();
+      btnSistema.innerHTML = `${nome} <span class="kbd-hint">${Shortcuts.formatShortcut(shortcutsMap.pasteSadeOnly)}</span>`;
+      btnSistema.title = `Cola os dados do ${nome} (nome, contato, endereço…) antes do texto que já está na descrição`;
+      btnCopycom.innerHTML = `COPYCOM <span class="kbd-hint">${Shortcuts.formatShortcut(shortcutsMap.pasteSadeCp)}</span>`;
+      btnCopycom.title = `Cola os dados do ${nome} + o último texto gerado no Copycom`;
     };
     syncShortcutBadgesFn();
 
-    quickBarEl.append(botoesBox);
+    quickBarEl.append(grip, botoesBox);
     shadowRoot.appendChild(quickBarEl);
-    makeDraggable(quickBarEl, quickBarEl); // arraste pelo espaço entre os botões (sem barra de título)
+    makeDraggable(quickBarEl, quickBarEl, (rect) => {
+      quickUi.x = rect.left;
+      quickUi.y = rect.top;
+      salvarQuickUi();
+    });
+    quickBarEl.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      mudarEscalaQuickBar(e.deltaY < 0 ? 0.05 : -0.05);
+    }, { passive: false });
     return quickBarEl;
   }
 
@@ -2119,23 +2222,49 @@
 
       const btnDetect = makeBtn('Auto-Detectar', '#0284c7');
       btnDetect.addEventListener('click', () => {
-        const count = autoDetectSadeFields();
+        if (!meuSistema) aprenderComoSiteSade();   // pedido explícito: esta página passa a ser tratada como sistema
+        const count = autoDetectSadeFields(true);
         showToast(count > 0 ? `${count} campo(s) vinculado(s).` : 'Campos já vinculados.');
       });
 
+      // Sistema desta página: Automático (pelo endereço) ou escolhido à mão — vale para este site.
+      const sisBox = document.createElement('div');
+      sisBox.className = 'sep-box';
+      const sisLbl = document.createElement('span');
+      sisLbl.style.cssText = 'color:var(--mut);font-size:9.5px;font-weight:600;white-space:nowrap;';
+      sisLbl.textContent = 'Sistema desta página:';
+      const sisSel = document.createElement('select');
+      [['', 'Automático'], ['sade', 'SADE'], ['siscop', 'SISCOP']].forEach(([v, t]) => {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = t;
+        sisSel.appendChild(o);
+      });
+      sisSel.value = sistemasAprendidos[location.hostname] || '';
+      sisSel.addEventListener('change', () => {
+        definirSistemaManual(sisSel.value);
+        showToast(sisSel.value ? `Esta página agora é o ${SISTEMAS[sisSel.value]}.` : 'Sistema automático (pelo endereço).');
+      });
+      sisBox.append(sisLbl, sisSel);
+
       const sepControl = buildSeparatorControl();
-      const btnPasteWithCp = makeBtn('COLAR SADE + COPYCOM', '#16a34a');
+      const btnPasteWithCp = makeBtn('COPYCOM', '#16a34a');
+      btnPasteWithCp.title = 'Cola os dados do sistema + o último texto gerado no Copycom';
       btnPasteWithCp.addEventListener('click', () => transferToDescricao('copycom'));
 
-      const btnPasteOnlySade = makeBtn('COLAR SÓ SADE', 'var(--btn)');
+      const btnPasteOnlySade = makeBtn(nomeSistema(), 'var(--btn)');
+      btnPasteOnlySade.title = 'Cola só os dados do sistema (nome, contato, endereço…) antes do texto da descrição';
       btnPasteOnlySade.addEventListener('click', () => transferToDescricao('sade'));
+      const prevBadges = syncShortcutBadgesFn;
+      syncShortcutBadgesFn = () => {
+        if (prevBadges) prevBadges();
+        btnPasteOnlySade.textContent = nomeSistema();
+        sisSel.value = sistemasAprendidos[location.hostname] || '';
+      };
 
-      const btnPasteCopomplus = makeBtn('COLAR SADE + COP+', '#7c3aed');
-      btnPasteCopomplus.addEventListener('click', () => transferToDescricao('copomplus'));
+      toolbar.append(btnDetect, sisBox, sepControl, btnPasteOnlySade, btnPasteWithCp);
 
-      toolbar.append(btnDetect, sepControl, btnPasteWithCp, btnPasteOnlySade, btnPasteCopomplus);
-
-      // Pré-visualização (debug): o que o Capi está lendo do Copycom e do COP+ agora mesmo.
+      // Pré-visualização (debug): o que o Capi está lendo do Copycom agora mesmo.
       const previewBox = document.createElement('div');
       previewBox.className = 'src-preview-box';
 
@@ -2148,18 +2277,8 @@
           : `<span style="color:var(--mut);">COPYCOM: aguardando...</span>`;
       };
 
-      const cpPlusPreview = document.createElement('div');
-      cpPlusPreview.className = 'cp-preview';
-      refreshCopomplusFn = () => {
-        const clean = applyCase(cleanRedundantRegion(copomplusText, false));
-        cpPlusPreview.innerHTML = clean
-          ? `<strong style="color:#a78bfa;">COP+:</strong> ${clean.slice(0, 60)}${clean.length > 60 ? '…' : ''}`
-          : `<span style="color:var(--mut);">COP+: aguardando...</span>`;
-      };
-
-      previewBox.append(cpPreview, cpPlusPreview);
+      previewBox.append(cpPreview);
       refreshCopycomFn();
-      refreshCopomplusFn();
 
       const listEl = document.createElement('div');
       listEl.className = 'fields-grid';
@@ -2187,17 +2306,13 @@
             startPicker(label, (_k, descriptor, targetEl, targetDoc) => {
               bindings[key] = descriptor;
               manualDebugInfo = extractElementDiagnostics(targetEl, targetDoc, descriptor, key, label);
-              chrome.storage.local.set(
-                {
-                  [STORAGE_KEY_BINDINGS]: bindings,
-                  [STORAGE_KEY_MANUAL_DEBUG]: manualDebugInfo
-                },
-                () => {
-                  renderBindingsFn();
-                  if (renderManualDebugFn) renderManualDebugFn();
-                  showToast(`"${label}" vinculado! Dados no inspetor.`);
-                }
-              );
+              if (!meuSistema) aprenderComoSiteSade();   // vincular à mão = "esta página é um sistema"
+              chrome.storage.local.set({ [STORAGE_KEY_MANUAL_DEBUG]: manualDebugInfo });
+              persistBindings(() => {
+                renderBindingsFn();
+                if (renderManualDebugFn) renderManualDebugFn();
+                showToast(`"${label}" vinculado! Dados no inspetor.`);
+              });
             });
           });
 
@@ -2364,34 +2479,52 @@
   chrome.storage.local.get(
     [
       STORAGE_KEY_BINDINGS,
+      LEGACY_KEY_BINDINGS,
       STORAGE_KEY_MANUAL_DEBUG,
       STORAGE_KEY_COPYCOM_BINDING,
       STORAGE_KEY_SEPARATOR,
       'copycomPayload',
       'capi_sade_hosts',
+      SISTEMAS_KEY,
+      SISTEMA_ATIVO_KEY,
+      QUICKBAR_UI_KEY,
       Shortcuts ? Shortcuts.STORAGE_KEY : 'capi_shortcuts_v1'
     ],
     (res) => {
-      bindings = res[STORAGE_KEY_BINDINGS] || {};
+      // vínculos por sistema (migra o formato antigo, que era um conjunto só, para o SADE)
+      bindingsAll = res[STORAGE_KEY_BINDINGS] || {};
+      if (!res[STORAGE_KEY_BINDINGS] && res[LEGACY_KEY_BINDINGS]) {
+        bindingsAll = { sade: res[LEGACY_KEY_BINDINGS] };
+        chrome.storage.local.set({ [STORAGE_KEY_BINDINGS]: bindingsAll });
+        chrome.storage.local.remove(LEGACY_KEY_BINDINGS);
+      }
+      sistemasAprendidos = { ...(res[SISTEMAS_KEY] || {}) };
+      (Array.isArray(res.capi_sade_hosts) ? res.capi_sade_hosts : []).forEach((h) => { if (!sistemasAprendidos[h]) sistemasAprendidos[h] = 'sade'; });
+      sistemaAtivoGlobal = res[SISTEMA_ATIVO_KEY] || null;
+      meuSistema = (!IS_HUB && (sistemasAprendidos[location.hostname] || sistemaPorUrl())) || null;
+      bindings = { ...(bindingsAll[meuSistema || 'sade'] || {}) };
+
       manualDebugInfo = res[STORAGE_KEY_MANUAL_DEBUG] || null;
       copycomBinding = res[STORAGE_KEY_COPYCOM_BINDING] || '#saida';
       separator = formatSeparator(res[STORAGE_KEY_SEPARATOR] || ' | ');
       copycomText = res.copycomPayload?.text || '';
-      copomplusText = res.copomplusPayload?.text || '';
-      capiEhHostSade = Array.isArray(res.capi_sade_hosts) && res.capi_sade_hosts.includes(location.hostname);
+      if (res[QUICKBAR_UI_KEY]) quickUi = { x: null, y: null, scale: 1, ...res[QUICKBAR_UI_KEY] };
       if (Shortcuts) {
         shortcutsMap = Shortcuts.resolveShortcuts(res[Shortcuts.STORAGE_KEY]);
       }
 
-      if (IS_COPYCOM) {
-        autoBindCopycomSaida();
-        syncCopycomIfPresent();
-      } else {
-        autoDetectSadeFields(); // uma passada avulsa — em qualquer site, é barata o bastante
-        if (capiEhHostSade && !capiVigiaLigada) { capiVigiaLigada = true; watchDomAndIframesForAutoBind(); }
-        // Site ainda não conhecido: mais algumas passadas avulsas (não uma vigília contínua),
-        // pra dar tempo de telas que montam o formulário aos poucos (Angular/React) aparecerem.
-        else if (!capiEhHostSade) [1000, 3000, 6000].forEach((ms) => setTimeout(autoDetectSadeFields, ms));
+      if (IS_TOP) {
+        if (IS_COPYCOM) {
+          autoBindCopycomSaida();
+          syncCopycomIfPresent();
+        } else if (meuSistema) {
+          // Página de SADE/SISCOP: detecta os campos (a página monta o formulário aos poucos, então repete
+          // algumas vezes) e liga a vigília. Em qualquer outro site NADA disso roda.
+          autoDetectSadeFields();
+          ligarVigiaSeSistema();
+          [1000, 3000, 6000].forEach((ms) => setTimeout(autoDetectSadeFields, ms));
+          anunciarSistema();
+        }
       }
       if (renderBindingsFn) renderBindingsFn();
       if (renderManualDebugFn) renderManualDebugFn();
@@ -2399,38 +2532,29 @@
       if (refreshCopycomFn) refreshCopycomFn();
       if (syncSeparatorUiFn) syncSeparatorUiFn();
       if (syncShortcutBadgesFn) syncShortcutBadgesFn();
+      resolverStorage();
     }
   );
 
-  if (IS_COPYCOM) {
-    ['input', 'change', 'click'].forEach((evt) => {
+  if (IS_TOP) {
+    window.addEventListener('resize', () => posicionarQuickBar());
+    // voltou para esta aba/janela: "é este o sistema que estou usando agora"
+    const reanunciar = () => { if (document.visibilityState === 'visible') anunciarSistema(); };
+    document.addEventListener('visibilitychange', reanunciar);
+    window.addEventListener('focus', reanunciar);
+  }
+
+  // Copycom: a própria página avisa (copycom:change) a cada texto novo; os eventos abaixo + um relógio lento
+  // são só rede de segurança (antes: observer em TODO o DOM + relógio de 0,6 s).
+  if (IS_COPYCOM && IS_TOP) {
+    ['input', 'change'].forEach((evt) => {
       document.addEventListener(evt, () => {
         clearTimeout(window.__c2sCpSyncTimer);
         window.__c2sCpSyncTimer = setTimeout(syncCopycomIfPresent, 80);
       });
     });
-
-    const obs = new MutationObserver(() => {
-      clearTimeout(obs._t);
-      obs._t = setTimeout(syncCopycomIfPresent, 80);
-    });
-    obs.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true
-    });
-    document.addEventListener('copycom:change', () => syncCopycomIfPresent());   // a página avisa a cada texto novo
-    setInterval(syncCopycomIfPresent, 600);
-  }
-
-  if (IS_COPOMPLUS) {
-    setInterval(syncCopomplusIfPresent, 1500);   // site antigo não avisa sozinho: espiamos de tempos em tempos
-    const obsCp = new MutationObserver(() => {
-      clearTimeout(obsCp._t);
-      obsCp._t = setTimeout(syncCopomplusIfPresent, 80);
-    });
-    obsCp.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    document.addEventListener('copycom:change', () => syncCopycomIfPresent());
+    setInterval(syncCopycomIfPresent, 2500);
   }
 
   chrome.storage.local.get('capi_theme', (r) => {
@@ -2459,8 +2583,21 @@
       if (refreshCopycomFn) refreshCopycomFn();
     }
     if (changes[STORAGE_KEY_BINDINGS]) {
-      bindings = changes[STORAGE_KEY_BINDINGS].newValue || {};
+      bindingsAll = changes[STORAGE_KEY_BINDINGS].newValue || {};
+      bindings = { ...(bindingsAll[meuSistema || 'sade'] || {}) };
       if (renderBindingsFn) renderBindingsFn();
+    }
+    if (changes[SISTEMAS_KEY]) {
+      sistemasAprendidos = changes[SISTEMAS_KEY].newValue || {};
+      if (syncShortcutBadgesFn) syncShortcutBadgesFn();
+    }
+    if (changes[SISTEMA_ATIVO_KEY]) {
+      sistemaAtivoGlobal = changes[SISTEMA_ATIVO_KEY].newValue || null;
+      if (syncShortcutBadgesFn) syncShortcutBadgesFn();
+    }
+    if (changes[QUICKBAR_UI_KEY]) {
+      quickUi = { x: null, y: null, scale: 1, ...(changes[QUICKBAR_UI_KEY].newValue || {}) };
+      posicionarQuickBar();
     }
     if (changes[STORAGE_KEY_MANUAL_DEBUG]) {
       manualDebugInfo = changes[STORAGE_KEY_MANUAL_DEBUG].newValue || null;
@@ -2520,18 +2657,15 @@
         sendResponse({ ok: true });
       }
 
-      if (msg?.type === 'SANA_SEARCH') {
-        (IS_SANA ? runSidaSearch(msg.query) : Promise.resolve({ ok: false, error: 'Esta aba não é o SANA.' })).then(sendResponse);
-        return true;
-      }
-
-      if (msg?.type === 'COPYCOM_SEARCH') {
-        (IS_COPYCOM ? runCopycomSearch(msg.query) : Promise.resolve({ ok: false, error: 'Esta aba não é o Copycom.' })).then(sendResponse);
-        return true;
-      }
-
-      if (msg?.type === 'COPYCOM_OPEN') {
-        (IS_COPYCOM ? runCopycomOpen(msg.categoria) : Promise.resolve({ ok: false, error: 'Esta aba não é o Copycom.' })).then(sendResponse);
+      // O background conversa com as páginas do hub por aqui (ponte window.postMessage, ver pageCall).
+      if (msg?.type === 'HUB_CALL') {
+        const op = String(msg.op || '');
+        const permitido = (IS_COPYCOM && msg.source === 'copycom' && op.startsWith('copycom.')) || (IS_SANA && msg.source === 'SANA' && op.startsWith('SANA.'));
+        if (!permitido) {
+          sendResponse({ ok: false, error: 'Esta aba não é a página do hub que a operação pede.' });
+          return;
+        }
+        pageCall(msg.source, op, msg.payload || {}, Number(msg.timeout) || 8000).then(sendResponse);
         return true;
       }
     });

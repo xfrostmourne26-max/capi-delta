@@ -22,17 +22,6 @@
     update: (v) => `Saiu a versão ${v}. Me atualiza, vai? Tô me sentindo ultrapassada 🦫`
   };
 
-  // Pedido do site CopHub: usar a aba do Teams.
-  if (CAPI_CONFIG.HUB_HOSTS.includes(location.hostname)) {
-    document.documentElement.dataset.capiVersion = chrome.runtime.getManifest().version;
-    window.addEventListener('message', (e) => {
-      if (e.source !== window || e.data?.source !== 'cophub' || e.data.type !== 'open-teams') return;
-      chrome.runtime.sendMessage({ type: 'OPEN_TEAMS' }, (res) => {
-        window.postMessage({ source: 'capi-teams', ok: Boolean(res?.ok) }, location.origin);
-      });
-    });
-  }
-
   const TAM = 64; // antes 54px — "ícones pequenos demais"
   const host = document.createElement('div');
   const root = host.attachShadow({ mode: 'open' });
@@ -92,12 +81,14 @@
     timer = setTimeout(() => { balao.hidden = true; }, 12000);
   };
 
-  // 'sempre' | 'policia' (só nos sites do CopHub/Copycom/SANA, COP+ antigo e SADE) | 'nunca' (padrão).
+  let sistemasHosts = []; // hosts de SADE/SISCOP que o Capi já aprendeu (capi_sistemas)
+
+  // 'sempre' | 'policia' (só nos sites do CopHub/Copycom/SANA, SADE e SISCOP) | 'nunca' (padrão).
   function bolinhaPermitida(prefs) {
     const modo = prefs?.bolinha || 'nunca'; // instalação nova = invisível até o usuário ativar
     if (modo === 'nunca') return false;
     if (modo === 'sempre') return true;
-    const policiais = new Set([...(CAPI_CONFIG.HUB_HOSTS || []), 'copomplus.vercel.app']);
+    const policiais = new Set([...(CAPI_CONFIG.HUB_HOSTS || []), ...sistemasHosts]);
     try {
       const sadeHost = CAPI_CONFIG.SITES?.sade?.url ? new URL(CAPI_CONFIG.SITES.sade.url).hostname : '';
       if (sadeHost) policiais.add(sadeHost);
@@ -193,7 +184,12 @@
           });
           return;
         }
-        chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args }, () => {});
+        chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args }, (r) => {
+          // Ações que mexem em dados (ex.: publicar no SANA) só rodam com o "Sim" no chat completo.
+          if (r && r.precisaConfirmar) miniResp.textContent += `\n\n⚠ ${r.error}`;
+          else if (r && r.ok === false && r.error) miniResp.textContent += `\n\n⚠ ${r.error}`;
+          else if (r && r.ok && r.note) miniResp.textContent += `\n\n${r.note}`;
+        });
       });
     });
   });
@@ -210,7 +206,8 @@
     const n = inbox.filter((m) => !m.read);
     if (n.length) falar(FALAS.msg(n.length, n[0].sourceLabel || 'Teams'));
   };
-  chrome.storage.local.get(['capi_inbox', 'capi_icon', 'capi_new_version', 'capi_pos', 'capi_falas', 'capi_prefs'], (d) => {
+  chrome.storage.local.get(['capi_inbox', 'capi_icon', 'capi_new_version', 'capi_pos', 'capi_falas', 'capi_prefs', 'capi_sistemas'], (d) => {
+    sistemasHosts = Object.keys(d.capi_sistemas || {});
     prefsAtual = d.capi_prefs || {};
     img.src = resolverIcone(d.capi_icon);
     document.documentElement.appendChild(host);

@@ -56,3 +56,44 @@ async function capiOpenOnce(url) {
   await chrome.tabs.update(tab.id, { active: true });
   await chrome.windows.update(tab.windowId, { focused: true });
 }
+
+
+// =====================================================================
+// Chat do Teams (pedido do CopHub: "Pedir suporte", "Tenho uma ideia"...).
+// Reaproveita uma aba do Teams que o USUÁRIO já usa. A aba fixada é a que o Capi vigia para avisar de mensagens
+// importantes (teams-news.js) — navegar com ela para um chat pararia esse monitoramento, então ela é poupada:
+// se for a única aba do Teams, abre uma segunda (normal) e passa a reaproveitá-la nas próximas vezes.
+// =====================================================================
+const CAPI_TEAMS_CHAT_KEY = 'capi_teams_chat_tab_id';
+
+function capiTeamsChatTab(url) {
+  const run = capiTeamsFila.then(async () => {
+    const sess = await chrome.storage.session.get([CAPI_TEAMS_TAB_KEY, CAPI_TEAMS_CHAT_KEY]);
+    const monitorId = sess[CAPI_TEAMS_TAB_KEY];
+    const chatId = sess[CAPI_TEAMS_CHAT_KEY];
+    const teams = (await chrome.tabs.query({})).filter((t) => capiIsTeams(capiTabUrl(t)) || capiIsLogin(capiTabUrl(t)));
+    let tab = teams.find((t) => t.id === chatId) || teams.find((t) => !t.pinned && t.id !== monitorId && capiIsTeams(capiTabUrl(t)));
+    const reaproveitou = Boolean(tab);
+    if (tab) await chrome.tabs.update(tab.id, { url, active: true });
+    else tab = await chrome.tabs.create({ url, active: true });
+    await chrome.storage.session.set({ [CAPI_TEAMS_CHAT_KEY]: tab.id });
+    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    return { ok: true, reaproveitou };
+  });
+  capiTeamsFila = run.catch(() => {});
+  return run;
+}
+
+// Só links de conversa do Teams (https://<teams>/l/chat/...) — nada de URL arbitrária vinda de página.
+function capiUrlChatTeamsValida(raw) {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' && CAPI_TEAMS_HOSTS.includes(u.hostname) && u.pathname.startsWith('/l/chat/');
+  } catch (_) { return false; }
+}
+
+function capiUrlChatSuporte(tipo, texto = '') {
+  const S = CAPI_CONFIG.SUPORTE;
+  const base = S.MENSAGENS[tipo] || S.MENSAGENS.suporte;
+  return `${S.TEAMS_BASE}/l/chat/0/0?users=${S.EMAIL}&message=${encodeURIComponent(base + String(texto || '').trim())}`;
+}

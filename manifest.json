@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Capi",
-  "version": "3.11.0",
-  "description": "Capi: a capivara assistente que integra o Copycom, o SANA, o SADE, o Microsoft Teams e os demais sistemas do COPOM.",
+  "version": "3.12.0",
+  "description": "Capi: a capivara assistente que integra o Copycom, o SANA, o SADE, o SISCOP, o Microsoft Teams e os demais sistemas do COPOM.",
   "icons": {
     "16": "icons/capi-icon-default-16.png",
     "32": "icons/capi-icon-default-32.png",
@@ -19,10 +19,6 @@
     "contextMenus"
   ],
   "host_permissions": [
-    "https://cophub.vercel.app/*",
-    "https://analyst-relief-app.lovable.app/*",
-    "https://login.microsoftonline.com/*",
-    "https://generativelanguage.googleapis.com/*",
     "<all_urls>"
   ],
   "externally_connectable": {
@@ -68,6 +64,18 @@
       ],
       "run_at": "document_idle",
       "all_frames": true
+    },
+    {
+      "matches": [
+        "https://cophub.vercel.app/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "hub-bridge.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
     },
     {
       "matches": [
