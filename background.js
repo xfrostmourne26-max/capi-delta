@@ -521,22 +521,67 @@ chrome.tabs.query({ active: true }).then((tabs) => { if (tabs[0]) capiUltimaAbaI
 // ---------------------------------------------------------------------------------------
 function capiAvisarBolinha(tabId, mostrar) {
   if (typeof tabId !== 'number') return;
-  chrome.tabs.sendMessage(tabId, { type: mostrar ? 'CAPI_BOLINHA_MOSTRAR' : 'CAPI_BOLINHA_ESCONDER' }).catch(() => {});
+  chrome.tabs.sendMessage(
+    tabId,
+    { type: mostrar ? 'CAPI_BOLINHA_MOSTRAR' : 'CAPI_BOLINHA_ESCONDER' },
+    { frameId: 0 }
+  ).catch(() => {});
 }
 
-// Sem variável guardada: a aba ativa de cada janela NORMAL mostra a bolinha só se a janela estiver em foco.
-async function capiRecalcularBolinha() {
-  const wins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }).catch(() => []);
-  for (const w of wins) {
-    const ativa = (w.tabs || []).find((t) => t.active);
-    if (ativa) capiAvisarBolinha(ativa.id, Boolean(w.focused));
+async function capiEsconderTodasAsBolinhas() {
+  const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] }).catch(() => []);
+  for (const t of tabs) {
+    if (typeof t.id === 'number' && !t.discarded && t.status !== 'unloaded') {
+      capiAvisarBolinha(t.id, false);
+    }
   }
 }
+
+// Garante APENAS UMA bolinha em todo o computador: somente na aba ativa da janela/instância
+// que está efetivamente com foco agora (inclui normal, popup e app/PWA; ignora devtools).
+async function capiRecalcularBolinha(focusedWindowId = null) {
+  if (focusedWindowId === chrome.windows.WINDOW_ID_NONE) {
+    // O usuário focou outro app ou outra instância/perfil do navegador: esconde tudo desta instância.
+    await capiEsconderTodasAsBolinhas();
+    return;
+  }
+
+  const wins = await chrome.windows.getAll({ populate: true }).catch(() => []);
+  const validas = wins.filter((w) => w.type !== 'devtools' && w.state !== 'minimized');
+
+  let janelaAlvo = null;
+  if (typeof focusedWindowId === 'number') {
+    janelaAlvo = validas.find((w) => w.id === focusedWindowId) || null;
+  }
+  if (!janelaAlvo) {
+    janelaAlvo = validas.find((w) => w.focused) || null;
+  }
+
+  const abaVencedora = janelaAlvo ? (janelaAlvo.tabs || []).find((t) => t.active) : null;
+  const winnerTabId = abaVencedora?.id ?? null;
+
+  for (const w of wins) {
+    for (const t of (w.tabs || [])) {
+      if (typeof t.id !== 'number' || t.discarded || t.status === 'unloaded') continue;
+      if (!/^https?:\/\//i.test(t.url || '')) continue;
+      capiAvisarBolinha(t.id, winnerTabId !== null && t.id === winnerTabId);
+    }
+  }
+}
+
 chrome.tabs.onActivated.addListener(() => { capiRecalcularBolinha(); });
-chrome.windows.onFocusChanged.addListener(async (windowId) => {
-  if (windowId === chrome.windows.WINDOW_ID_NONE) return; // o navegador perdeu o foco pro sistema: mantém como está
-  const w = await chrome.windows.get(windowId).catch(() => null);
-  if (w?.type === 'normal') capiRecalcularBolinha();
+chrome.tabs.onActivated.addListener(({ windowId }) => {
+  chrome.windows.get(windowId)
+    .then((w) => capiRecalcularBolinha(w?.focused ? windowId : null))
+    .catch(() => capiRecalcularBolinha());
+});
+
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  capiRecalcularBolinha(windowId);
+});
+
+chrome.windows.onRemoved.addListener(() => {
+  capiRecalcularBolinha();
 });
 
 async function getActiveTab() {
@@ -904,6 +949,42 @@ async function religarTeams() {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['teams-news.js'] }).catch(() => {});
   }
 }
+// Reinjeta o hub-bridge.js nas abas do CopHub já abertas (sem recarregar, para não perder formulários em updates).
+async function religarHub(ignorarTabId = null) {
+  for (const tab of await chrome.tabs.query({})) {
+    if (!tab.id || tab.id === ignorarTabId || !abaScriptavel(tab)) continue;
+    if (!CAPI_CONFIG.HUB_HOSTS.includes(hostDe(tab.url))) continue;
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id, frameIds: [0] },
+      files: ['hub-bridge.js']
+    }).catch(() => {});
+  }
+}
+
+// Na instalação: foca a aba do CopHub já aberta (recarregando-a para rodar o hub-bridge no document_start)
+// ou abre o CopHub em primeiro plano se não houver nenhuma aba aberta.
+async function abrirOuFocarCopHub({ recarregarSeExistir = true, focar = true } = {}) {
+  const hubUrl = (typeof CAPI_HUB_URL === 'string' && CAPI_HUB_URL) || 'https://cophub.vercel.app/';
+  const abas = await chrome.tabs.query({}).catch(() => []);
+  const existente = abas.find((t) => CAPI_CONFIG.HUB_HOSTS.includes(hostDe(t.url)));
+
+  if (existente?.id) {
+    if (focar) {
+      await chrome.tabs.update(existente.id, { active: true }).catch(() => {});
+      await chrome.windows.update(existente.windowId, { focused: true }).catch(() => {});
+    }
+    if (recarregarSeExistir) {
+      await chrome.tabs.reload(existente.id).catch(() => {});
+    }
+    return existente;
+  }
+
+  const nova = await chrome.tabs.create({ url: hubUrl, active: focar }).catch(() => null);
+  if (nova?.windowId && focar) {
+    await chrome.windows.update(nova.windowId, { focused: true }).catch(() => {});
+  }
+  return nova;
+}
 
 // Aviso de versão nova para o balão + ícone da data.
 async function aoIniciar() {
@@ -1004,10 +1085,20 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 
   chrome.alarms.create('capi-update-check', { periodInMinutes: 360 }); // a cada 6h
   await aoIniciar();
-  await religarTeams();
-  await triggerAutoBindOnAllTabs();
   await verificarAcessoAosSites();
-  prepararTodasAsAbas();
+  await prepararTodasAsAbas();     // injeta core/content/floating primeiro (com await)
+  await religarTeams();            // reinjeta teams-news.js nas abas do Teams
+  await triggerAutoBindOnAllTabs(); // agora só dispara o AUTO_BIND_NOW nas abas já prontas
+  capiLerIdentidadeDasAbasTeams().catch(() => {}); // já puxa a conta do Teams em segundo plano
+
+  if (details.reason === 'install') {
+    const hubTab = await abrirOuFocarCopHub({ recarregarSeExistir: true, focar: true });
+    await religarHub(hubTab?.id ?? null); // caso haja mais de uma aba do CopHub aberta
+  } else {
+    await religarHub(); // update: reconecta a ponte sem recarregar nem roubar o foco
+  }
+
+  await capiRecalcularBolinha();
 
   if (details.reason === 'update') {
     chrome.notifications.create({
@@ -1110,7 +1201,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       smartUpdate().then(sendResponse);
       return true;
     case 'CAPI_REINJETAR': // o usuário acabou de liberar "Em todos os sites": volta a preparar as abas abertas
-      verificarAcessoAosSites().then(() => triggerAutoBindOnAllTabs()).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+      verificarAcessoAosSites()
+        .then(() => prepararTodasAsAbas())
+        .then(() => religarHub())
+        .then(() => religarTeams())
+        .then(() => triggerAutoBindOnAllTabs())
+        .then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
       return true;
     case 'OPEN_TEAMS': // só foca a aba, sem recarregar o Teams
       capiTeamsTab({ url: CAPI_CONFIG.TEAMS_NEWS.URL }).then(sendResponse, () => sendResponse({ ok: false }));
@@ -1182,7 +1278,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       (async () => {
         const tab = await chrome.tabs.get(tabId).catch(() => null);
         const win = tab ? await chrome.windows.get(tab.windowId).catch(() => null) : null;
-        sendResponse({ mostrar: Boolean(tab?.active && win?.focused) });
+        const mostrar = Boolean(
+          tab?.active &&
+          win?.focused &&
+          win.type !== 'devtools' &&
+          win.state !== 'minimized'
+        );
+        sendResponse({ mostrar });
+        // Se esta aba é a focada, força esconder em todas as outras janelas/abas.
+        if (mostrar) capiRecalcularBolinha(win.id);
       })();
       return true;
     }

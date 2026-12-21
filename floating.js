@@ -47,6 +47,7 @@
 
   const TAM = 64; // antes 54px — "ícones pequenos demais"
   const host = document.createElement('div');
+  host.style.display = 'none';
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
     button.bola{all:initial;cursor:pointer;position:fixed;left:14px;bottom:14px;z-index:2147483646}
@@ -97,17 +98,17 @@
     host.style.display = (bolinhaPermitida(prefsAtual) && souAAbaEscolhida) ? '' : 'none';
   };
   const falar = (t) => {
-    if (prefsAtual.falar === false) return; // Capi muda
-    // Sem balão na tela: a fala vira toast + selo no ícone.
-    if (prefsAtual.baloes === false || !souAAbaEscolhida || !bolinhaPermitida(prefsAtual)) {
-      if (window === window.top && !document.hidden) chrome.runtime.sendMessage({ type: 'CAPI_FALAR', texto: t });
-      return;
-    }
-    balao.textContent = t;
-    balao.hidden = false;
-    clearTimeout(timer);
-    timer = setTimeout(() => { balao.hidden = true; }, 12000);
-  };
+  if (prefsAtual.falar === false) return; // Capi muda
+  if (!souAAbaEscolhida) return; // somente a aba/janela focada fala
+  if (prefsAtual.baloes === false || !bolinhaPermitida(prefsAtual)) {
+    if (window === window.top && !document.hidden) chrome.runtime.sendMessage({ type: 'CAPI_FALAR', texto: t });
+    return;
+  }
+  balao.textContent = t;
+  balao.hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => { balao.hidden = true; }, 12000);
+};
 
   let sistemasHosts = []; // hosts de SADE/SISCOP que o Capi já aprendeu (capi_sistemas)
 
@@ -281,6 +282,7 @@
     if (c.capi_prefs) { prefsAtual = c.capi_prefs.newValue || {}; atualizarVisibilidade(); }
     if (c.capi_falas) { falasAtual = c.capi_falas.newValue || null; atualizarVisibilidade(); tentarFalarDoSite(); }
     if (c.capi_icon) img.src = resolverIcone(c.capi_icon.newValue);
+    if (c.capi_pos?.newValue && !arrasto) posicionar(c.capi_pos.newValue.x, c.capi_pos.newValue.y);
     if (document.visibilityState !== 'visible') return;
     if (c.capi_inbox && (c.capi_inbox.newValue?.length || 0) && c.capi_inbox.newValue[0].id !== c.capi_inbox.oldValue?.[0]?.id) naoLidas(c.capi_inbox.newValue);
     if (c.capi_new_version?.newValue) falar(FALAS.update(c.capi_new_version.newValue));
@@ -289,22 +291,51 @@
   // A bolinha SEGUE o usuário: só aparece na aba que ele está vendo, na janela em foco. O background decide
   // (sem guardar estado, então nada se perde quando o service worker dorme) e é perguntado sempre que
   // esta aba carrega, volta a ficar visível ou ganha o foco; ele também avisa quando o usuário troca de aba/janela.
-  function perguntarSeSouEu() {
-    if (document.visibilityState !== 'visible') { souAAbaEscolhida = false; atualizarVisibilidade(); return; }
-    try {
-      chrome.runtime.sendMessage({ type: 'CAPI_FLOAT_READY' }, (res) => {
-        void chrome.runtime.lastError;
-        souAAbaEscolhida = Boolean(res?.mostrar);
-        atualizarVisibilidade();
-        tentarFalarDoSite();
-      });
-    } catch (_) {} // extensão recarregada: esta página é "órfã" até o F5
+  let seqPergunta = 0;
+
+function perguntarSeSouEu() {
+  const seq = ++seqPergunta;
+  if (document.visibilityState !== 'visible') {
+    souAAbaEscolhida = false;
+    atualizarVisibilidade();
+    mini.hidden = true;
+    balao.hidden = true;
+    return;
   }
-  perguntarSeSouEu();
-  document.addEventListener('visibilitychange', perguntarSeSouEu);
-  window.addEventListener('focus', perguntarSeSouEu);
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type === 'CAPI_BOLINHA_MOSTRAR') { souAAbaEscolhida = document.visibilityState === 'visible'; atualizarVisibilidade(); tentarFalarDoSite(); }
-    if (msg?.type === 'CAPI_BOLINHA_ESCONDER') { souAAbaEscolhida = false; atualizarVisibilidade(); mini.hidden = true; balao.hidden = true; }
-  });
+  try {
+    chrome.runtime.sendMessage({ type: 'CAPI_FLOAT_READY' }, (res) => {
+      void chrome.runtime.lastError;
+      if (seq !== seqPergunta) return; // chegou resposta velha depois de outra troca de foco
+      souAAbaEscolhida = Boolean(res?.mostrar);
+      atualizarVisibilidade();
+      if (!souAAbaEscolhida) { mini.hidden = true; balao.hidden = true; }
+      else tentarFalarDoSite();
+    });
+  } catch (_) {}
+}
+
+perguntarSeSouEu();
+document.addEventListener('visibilitychange', perguntarSeSouEu);
+window.addEventListener('focus', perguntarSeSouEu);
+window.addEventListener('resize', () => {
+  if (!souAAbaEscolhida) return;
+  const r = bola.getBoundingClientRect();
+  if (r.width) posicionar(r.left, r.top);
+});
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === 'CAPI_BOLINHA_MOSTRAR') {
+    seqPergunta++;
+    souAAbaEscolhida = document.visibilityState === 'visible';
+    atualizarVisibilidade();
+    if (souAAbaEscolhida) tentarFalarDoSite();
+  }
+  if (msg?.type === 'CAPI_BOLINHA_ESCONDER') {
+    seqPergunta++;
+    souAAbaEscolhida = false;
+    atualizarVisibilidade();
+    mini.hidden = true;
+    balao.hidden = true;
+  }
+});
 })();
