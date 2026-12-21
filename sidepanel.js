@@ -576,7 +576,7 @@ document.querySelectorAll('[data-painel]').forEach((b) => b.addEventListener('cl
 const prefBolinha = document.getElementById('pref-bolinha');
 const prefBaloes = document.getElementById('pref-baloes');
 chrome.storage.local.get('capi_prefs', ({ capi_prefs }) => {
-  prefBolinha.value = capi_prefs?.bolinha || 'sempre';
+  prefBolinha.value = capi_prefs?.bolinha || 'nunca';
   prefBaloes.checked = capi_prefs?.baloes !== false;
 });
 function salvarPrefsCapi() {

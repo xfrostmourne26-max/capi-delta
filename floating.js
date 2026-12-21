@@ -108,7 +108,7 @@
 
   // 'sempre' | 'policia' (só nos sites do CopHub/Copycom/SANA, SADE e SISCOP) | 'nunca' (padrão).
   function bolinhaPermitida(prefs) {
-    const modo = prefs?.bolinha || 'sempre'; // instalação nova = invisível até o usuário ativar
+    const modo = prefs?.bolinha || 'nunca'; // instalação nova = invisível até o usuário ativar
     if (modo === 'nunca') return false;
     if (modo === 'sempre') return true;
     if (falaDoSite()) return true; // sites que têm fala da Capi (agar.io, tiktok, reddit...) também mostram a bolinha
