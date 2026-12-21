@@ -955,7 +955,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 async function alternarBolinha() {
   const { capi_prefs } = await chrome.storage.local.get('capi_prefs');
-  const atual = capi_prefs?.bolinha || 'sempre';
+  const atual = capi_prefs?.bolinha || 'nunca';
   await chrome.storage.local.set({ capi_prefs: { ...capi_prefs, bolinha: atual === 'nunca' ? 'sempre' : 'nunca' } });
 }
 async function abrirPainelVinculosNaAba() {
@@ -988,21 +988,14 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
 
   if (details.reason === 'install') {
-    // Instalação nova: a bolinha já começa LIGADA e segue o usuário (dá para desligar em Preferências),
-    // e já abrimos o chat uma vez pra ele saber que ela existe e como usar.
-    await chrome.storage.local.set({ capi_prefs: { bolinha: 'sempre', baloes: true }, capi_mig_313: true });
+    // Instalação nova: bolinha DESLIGADA (liga em Preferências); o chat abre uma vez para apresentar o Capi.
+    await chrome.storage.local.set({ capi_prefs: { bolinha: 'nunca', baloes: true } });
     try {
       const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
       if (win?.id) await chrome.sidePanel.open({ windowId: win.id });
     } catch (e) {
       console.warn('[Capi] Não consegui abrir o chat sozinho na instalação (o Chrome às vezes não deixa fora de um gesto do usuário):', e);
     }
-  }
-
-  if (details.reason === 'update') {
-    // v3.13: antes a instalação começava com a bolinha "desligada" sem o usuário ter escolhido; liga uma única vez.
-    const { capi_prefs: pr, capi_mig_313: feito } = await chrome.storage.local.get(['capi_prefs', 'capi_mig_313']);
-    if (!feito) await chrome.storage.local.set({ capi_mig_313: true, capi_prefs: { baloes: true, ...pr, bolinha: !pr?.bolinha || pr.bolinha === 'nunca' ? 'sempre' : pr.bolinha } });
   }
 
   await ensureDefaultImportantSource();
