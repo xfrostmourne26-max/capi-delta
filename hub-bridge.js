@@ -11,6 +11,8 @@
   document.documentElement.dataset.capiVersion = chrome.runtime.getManifest().version;
 
   const PEDIDOS = {
+    'layout-capturar': () => ({ type: 'HUB_LAYOUT_CAPTURAR' }),
+    'layout-restaurar': (m) => ({ type: 'HUB_LAYOUT_RESTAURAR', layout: m.layout }),
     ping: () => ({ type: 'HUB_PING' }),
     identidade: () => ({ type: 'HUB_IDENTIDADE' }),
     'abrir-teams': () => ({ type: 'HUB_ABRIR_TEAMS' }),

@@ -97,7 +97,12 @@
     host.style.display = (bolinhaPermitida(prefsAtual) && souAAbaEscolhida) ? '' : 'none';
   };
   const falar = (t) => {
-    if (prefsAtual.baloes === false) return; // o usuário desligou os balões de mensagem
+    if (prefsAtual.falar === false) return; // Capi muda
+    // Sem balão na tela: a fala vira toast + selo no ícone.
+    if (prefsAtual.baloes === false || !souAAbaEscolhida || !bolinhaPermitida(prefsAtual)) {
+      if (window === window.top && !document.hidden) chrome.runtime.sendMessage({ type: 'CAPI_FALAR', texto: t });
+      return;
+    }
     balao.textContent = t;
     balao.hidden = false;
     clearTimeout(timer);
@@ -249,11 +254,12 @@
     return Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v;
   }
   function tentarFalarDoSite() {
-    if (jaFalouSite || !souAAbaEscolhida || !bolinhaPermitida(prefsAtual)) return;
+    if (jaFalouSite || document.hidden) return;
     const t = falaDoSite();
     if (t) { jaFalouSite = true; falar(t); }
   }
   balao.onclick = abrirMini;
+  setTimeout(tentarFalarDoSite, 2000);
 
   const naoLidas = (inbox = []) => {
     const n = inbox.filter((m) => !m.read);

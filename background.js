@@ -1218,3 +1218,4 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
       return true;
   }
 });
+importScripts('extras.js');

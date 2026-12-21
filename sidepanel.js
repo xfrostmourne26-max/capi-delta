@@ -578,9 +578,10 @@ const prefBaloes = document.getElementById('pref-baloes');
 chrome.storage.local.get('capi_prefs', ({ capi_prefs }) => {
   prefBolinha.value = capi_prefs?.bolinha || 'nunca';
   prefBaloes.checked = capi_prefs?.baloes !== false;
+  document.getElementById('pref-falar').checked = capi_prefs?.falar !== false;
 });
 function salvarPrefsCapi() {
-  chrome.storage.local.set({ capi_prefs: { bolinha: prefBolinha.value, baloes: prefBaloes.checked } });
+  chrome.storage.local.set({ capi_prefs: { bolinha: prefBolinha.value, baloes: prefBaloes.checked, falar: document.getElementById('pref-falar').checked } });
 }
 prefBolinha.addEventListener('change', salvarPrefsCapi);
 prefBaloes.addEventListener('change', salvarPrefsCapi);
@@ -679,3 +680,8 @@ document.getElementById('btn-limpar-chat').addEventListener('click', async () =>
   log.replaceChildren();
   if (Gemini) await Gemini.saveHistory([]);
 });
+const prefFalar = document.getElementById('pref-falar');
+prefFalar.addEventListener('change', () => chrome.storage.local.set({ capi_prefs: { bolinha: prefBolinha.value, baloes: prefBaloes.checked, falar: prefFalar.checked } }));
+const prefPausa = document.getElementById('pref-pausa-nome');
+chrome.storage.local.get('capi_pausa_nome', (d) => { prefPausa.value = d.capi_pausa_nome || ''; });
+prefPausa.addEventListener('change', () => chrome.storage.local.set({ capi_pausa_nome: prefPausa.value.trim(), capi_escala: null }));
