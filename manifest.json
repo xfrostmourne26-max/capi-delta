@@ -16,7 +16,8 @@
     "alarms",
     "notifications",
     "sidePanel",
-    "contextMenus"
+    "contextMenus",
+    "tabs"
   ],
   "host_permissions": [
     "<all_urls>"
