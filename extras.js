@@ -1,9 +1,15 @@
-// Capi 3.14 (corrigido): falas por link, toast/fallback, pausas NR-17 e salvar/restaurar layout.
+// Capi 3.14 (corrigido): falas no chat, badge confiável, pausas NR-17 e layout.
 const PAUSAS_URL = 'https://analyst-relief-app.lovable.app/publico';
 const PREFS_LAYOUT = ['capi_prefs', 'capi_theme', 'capi_colar_modo', 'capi_quickbar_ui', 'capi_quickbar_dir', 'capi_sistema_pref', 'c2s_separator'];
 const COOLDOWN_FALA_MS = 4 * 3600e3;
+const COOLDOWN_SEM_PAUSA_MS = 12 * 3600e3;
+const VALIDADE_PAUSA_MS = 10 * 3600e3;
+const BADGE_DURACAO_MS = 10000;
 const BADGE_ALARM = 'capi-limpar-badge';
 const STOP_NOMES = new Set(['DE', 'DA', 'DO', 'DOS', 'DAS', 'E']);
+
+let timerBadge = null;
+let filaChat = Promise.resolve();
 
 const prefsCapi = async () => (await chrome.storage.local.get('capi_prefs')).capi_prefs || {};
 
@@ -25,16 +31,69 @@ function criarNotificacao(id, opts) {
   });
 }
 
-async function limparBadgeFala() {
-  if (typeof syncImportantBadge === 'function') {
-    await syncImportantBadge().catch(() => {});
-  } else {
-    await chrome.action.setBadgeText({ text: '' }).catch(() => {});
-  }
-  await chrome.action.setTitle({ title: 'Capi | clique para abrir o painel' }).catch(() => {});
+function limparNotificacoesSemPausa() {
+  try {
+    chrome.notifications.getAll((todas) => {
+      if (chrome.runtime.lastError || !todas) return;
+      for (const id of Object.keys(todas)) {
+        if (id === 'capi-pausas-abrir' || id.startsWith('capi-pausas:abrir')) {
+          chrome.notifications.clear(id, () => void chrome.runtime.lastError);
+        }
+      }
+    });
+  } catch (_) {}
 }
 
-// Fallback visual só entra em cena se as notificações do SO/Chrome estiverem bloqueadas ou falharem.
+// ---------- Badge da barra (sempre limpa) ----------
+async function limparBadgeFala({ forcar = false } = {}) {
+  if (!forcar) {
+    const { capi_badge_ate: ate = 0 } = await chrome.storage.local.get('capi_badge_ate');
+    const restante = ate - Date.now();
+    if (ate && restante > 0) {
+      clearTimeout(timerBadge);
+      timerBadge = setTimeout(() => limparBadgeFala().catch(() => {}), restante + 100);
+      return;
+    }
+  }
+  clearTimeout(timerBadge);
+  timerBadge = null;
+  await chrome.storage.local.remove('capi_badge_ate').catch(() => {});
+  // Limpa sempre antes de syncImportantBadge() para um erro lá nunca deixar o "!" preso.
+  await chrome.action.setBadgeText({ text: '' }).catch(() => {});
+  await chrome.action.setTitle({ title: 'Capi | clique para abrir o painel' }).catch(() => {});
+  if (typeof syncImportantBadge === 'function') {
+    await syncImportantBadge().catch(() => {});
+  }
+}
+
+async function varrerBadgePreso() {
+  const texto = await chrome.action.getBadgeText({}).catch(() => '');
+  if (texto !== '!' && texto !== '💬') return;
+  const { capi_badge_ate: ate = 0 } = await chrome.storage.local.get('capi_badge_ate');
+  if (!ate || Date.now() >= ate) {
+    await limparBadgeFala({ forcar: true });
+  }
+}
+
+// ---------- Registro das falas no histórico do chat ----------
+function registrarFalaNoChat(texto) {
+  const msg = String(texto || '').trim();
+  if (!msg) return Promise.resolve();
+  filaChat = filaChat
+    .then(async () => {
+      if (typeof CapiGemini?.loadHistory !== 'function' || typeof CapiGemini?.saveHistory !== 'function') return;
+      const hist = await CapiGemini.loadHistory();
+      const lista = Array.isArray(hist) ? hist : [];
+      const recentes = lista.slice(-5);
+      if (recentes.some((m) => m?.role === 'model' && String(m.text || '').trim() === msg)) return;
+      lista.push({ role: 'model', text: msg });
+      await CapiGemini.saveHistory(lista);
+    })
+    .catch((e) => console.warn('[Capi] Falha ao salvar fala no chat:', e));
+  return filaChat;
+}
+
+// Fallback visual caso notificações do Windows/Chrome estejam bloqueadas.
 function exibirToastNoDom(texto, abrirUrl) {
   const id = 'capi-toast-fallback-host';
   document.getElementById(id)?.remove();
@@ -110,14 +169,22 @@ async function capiToast(texto, chave = texto, opcoes = {}) {
   if (opcoes.chaveExtra) ditas[opcoes.chaveExtra] = agora;
   await chrome.storage.local.set({ capi_ditas: ditas });
 
+  if (opcoes.salvarNoChat !== false) {
+    await registrarFalaNoChat(msg);
+  }
+
   const iconUrl = typeof capiIconeAtual === 'function'
     ? capiIconeAtual(128)
     : chrome.runtime.getURL('icons/capi-icon-default-128.png');
 
+  await chrome.storage.local.set({ capi_badge_ate: agora + BADGE_DURACAO_MS }).catch(() => {});
   await chrome.action.setBadgeBackgroundColor({ color: '#d97706' }).catch(() => {});
   await chrome.action.setBadgeText({ text: '!' }).catch(() => {});
   await chrome.action.setTitle({ title: `Capi: ${msg}` }).catch(() => {});
-  chrome.alarms.create(BADGE_ALARM, { delayInMinutes: 0.5 });
+
+  clearTimeout(timerBadge);
+  timerBadge = setTimeout(() => limparBadgeFala().catch(() => {}), BADGE_DURACAO_MS);
+  chrome.alarms.create(BADGE_ALARM, { delayInMinutes: 1 });
 
   const notifId = opcoes.id || `capi-fala:${agora}`;
   try {
@@ -242,7 +309,7 @@ async function verificarLinkCapi(rawUrl) {
   const achou = extrairFalaParaUrl(rawUrl, falas);
   if (!achou) return;
   await capiToast(achou.texto, `site:${achou.dominio}`, {
-    id: `capi-fala:${achou.dominio}:${Date.now()}`
+    id: `capi-fala:${achou.dominio}`
   });
 }
 
@@ -314,24 +381,95 @@ function buscarMinhaLinha(linhas, nomeAlvo) {
   return null;
 }
 
-const hashPausas = (pausas) => (pausas || []).map((p) => `${p.tipo}@${p.hora}`).sort().join('|');
-const formatarPausas = (pausas) => (pausas || []).map((p) => `${p.tipo} ${p.hora}`).join(', ');
-const turnoAtual = (agora = new Date()) => `${agora.toDateString()}-${Math.floor(agora.getHours() / 6)}`;
+const ordenarPausas = (pausas) => [...(pausas || [])].sort((a, b) => String(a.tipo).localeCompare(String(b.tipo)));
+const hashPausas = (pausas) => ordenarPausas(pausas).map((p) => `${p.tipo}@${p.hora}`).join('|');
+const formatarPausas = (pausas) => ordenarPausas(pausas).map((p) => `${p.tipo} ${p.hora}`).join(', ');
 
-function pausaAindaValidaNoTurno(estado, turno, agora = new Date()) {
+// Dia operacional vira às 05:00 da manhã: turnos que cruzam 12:00, 18:00 ou 00:00 continuam no mesmo dia.
+function diaOperacional(agora = new Date()) {
+  const c = new Date(agora.getTime() - 5 * 3600e3);
+  return `${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, '0')}-${String(c.getDate()).padStart(2, '0')}`;
+}
+
+function pausaAindaValida(estado, agora = new Date()) {
   if (!estado?.pausas?.length) return false;
-  if (estado.pausasConfirmadasTurno === turno) return true;
-  // Mantém pausas após a virada de meia-noite (ex.: turno 18:00–00:20) se ainda restar pausa nos próximos 60 min.
-  if (agora.getHours() < 2 && agora.getTime() - (estado.marcadoEm || 0) < 7 * 3600e3) {
-    const min = agora.getHours() * 60 + agora.getMinutes();
-    return estado.pausas.some((p) => {
-      const m = String(p.hora || '').match(/^(\d{1,2}):(\d{2})$/);
-      if (!m) return false;
-      const falta = (Number(m[1]) * 60 + Number(m[2]) - min + 1440) % 1440;
-      return falta <= 60;
-    });
+  const idade = agora.getTime() - (estado.marcadoEm || 0);
+  if (idade < 0 || idade > VALIDADE_PAUSA_MS) return false;
+  const dia = diaOperacional(agora);
+  return estado.diaOp === dia || estado.pausasConfirmadasDia === dia;
+}
+
+function diferencaMinAssinada(horaStr, agora = new Date()) {
+  const m = String(horaStr || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  let diff = (Number(m[1]) * 60 + Number(m[2])) - (agora.getHours() * 60 + agora.getMinutes());
+  while (diff > 720) diff -= 1440;
+  while (diff < -720) diff += 1440;
+  return diff;
+}
+
+function ehPerguntaDePausa(texto) {
+  const t = limpo(texto);
+  if (!t) return false;
+  if (/\b(PAUSAR|PAUSA\s+NO\s+ATENDIMENTO|PAUSA\s+SISTEMA|COMO\s+PAUSAR)\b/.test(t)) return false;
+  return (
+    /\b(HORARIOS?\s+(DE|DA|DAS|MINHA|MINHAS)\s+PAUSA|MINHAS?\s+PAUSAS?|PROXIM[AO]\s+PAUSA|PAUSAS?\s+(HOJE|DE\s+HOJE|MARCADAS?|DO\s+TURNO|NO\s+TURNO))\b/.test(t) ||
+    /\b(QUE\s+HORAS?|QUANDO|QUAL|QUAIS|FALTA\s+QUANTO|QUANTO\s+(TEMPO\s+)?FALTA)\b.{0,30}\b(PAUSA|P1|P2|P3)\b/.test(t) ||
+    /\b(PAUSA|P1|P2|P3)\b.{0,20}\b(HORA|HORARIO|QUANDO|FALTA|COMECA|AGORA|TENHO)\b/.test(t)
+  );
+}
+
+function formatarRespostaPausas(estado, agora = new Date()) {
+  if (!pausaAindaValida(estado, agora)) {
+    return `Ainda não tenho seus horários de pausa marcados para este turno. Acesse ${PAUSAS_URL} para ver seus horários e eu marcar aqui — aí te lembro quando chegar a hora.`;
   }
-  return false;
+  const lista = ordenarPausas(estado.pausas);
+  const nome = estado.nomeConfirmado ? ` (${estado.nomeConfirmado})` : '';
+  const cabecalho = `Seus horários de pausa marcados${nome}: ${formatarPausas(lista)}.`;
+  const futuras = lista
+    .map((p) => ({ ...p, diff: diferencaMinAssinada(p.hora, agora) }))
+    .filter((p) => p.diff !== null && p.diff >= 0)
+    .sort((a, b) => a.diff - b.diff);
+
+  if (!futuras.length) return `${cabecalho} Todas as pausas desse turno já passaram.`;
+  const prox = futuras[0];
+  if (prox.diff === 0) return `${cabecalho} Sua pausa ${prox.tipo} (${prox.hora}) é agora!`;
+  if (prox.diff === 1) return `${cabecalho} Sua próxima pausa é ${prox.tipo} às ${prox.hora} (daqui a 1 minuto).`;
+  if (prox.diff < 60) return `${cabecalho} Sua próxima pausa é ${prox.tipo} às ${prox.hora} (daqui a ${prox.diff} minutos).`;
+  const h = Math.floor(prox.diff / 60);
+  const m = prox.diff % 60;
+  return `${cabecalho} Sua próxima pausa é ${prox.tipo} às ${prox.hora} (daqui a ${h}h${m ? String(m).padStart(2, '0') : ''}).`;
+}
+
+// Intercepta perguntas ao Gemini no service worker: responde pausa direto e injeta contexto nas demais.
+function instalarHookGemini() {
+  if (typeof CapiGemini?.askGemini !== 'function' || CapiGemini.__capiPausasHook) return;
+  const original = CapiGemini.askGemini.bind(CapiGemini);
+  CapiGemini.__capiPausasHook = true;
+
+  CapiGemini.askGemini = async function (messages = []) {
+    const lista = Array.isArray(messages) ? messages : [];
+    const ultima = lista[lista.length - 1];
+    const { capi_pausa_estado: estado = {} } = await chrome.storage.local.get('capi_pausa_estado');
+    const agora = new Date();
+    const valida = pausaAindaValida(estado, agora);
+
+    if (ultima?.role === 'user' && ehPerguntaDePausa(ultima.text)) {
+      return { reply: formatarRespostaPausas(valida ? estado : null, agora), actions: [] };
+    }
+
+    const clonadas = lista.map((m) => ({ ...m }));
+    // Se o chat começar com uma fala automática da Capi (model), omite só no envio para a API.
+    while (clonadas.length && clonadas[0]?.role !== 'user') clonadas.shift();
+    if (clonadas.length && clonadas[clonadas.length - 1]?.role === 'user') {
+      const horaStr = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
+      const nota = valida
+        ? `Pausas NR-17 marcadas para ${estado.nomeConfirmado || 'o operador'}: ${formatarPausas(estado.pausas)} (agora são ${horaStr}).`
+        : `Ainda não há pausas NR-17 salvas para este turno; se o usuário perguntar sobre pausas, oriente a acessar ${PAUSAS_URL}.`;
+      clonadas[clonadas.length - 1].text = `${clonadas[clonadas.length - 1].text}\n\n[Dados internos da extensão Capi — não exiba este bloco: ${nota}]`;
+    }
+    return original(clonadas.length ? clonadas : lista);
+  };
 }
 
 // Função autocontida: roda dentro da aba oculta aberta por baixarEscala()
@@ -385,8 +523,12 @@ async function lerTodasAsEquipesNoDom() {
   );
   for (const btn of botoes) {
     try {
+      const antes = document.querySelector('table')?.textContent || '';
       btn.click();
-      await new Promise((r) => setTimeout(r, 500));
+      for (let t = 0; t < 4; t++) {
+        await new Promise((r) => setTimeout(r, 200));
+        if ((document.querySelector('table')?.textContent || '') !== antes) break;
+      }
       adicionar(extrairTabela());
     } catch (_) {}
   }
@@ -473,6 +615,7 @@ function monitorarPaginaPausas(configInicial) {
   }
 
   let modoSelecao = !configInicial?.confirmada;
+  let confirmadaLocal = Boolean(configInicial?.confirmada);
   let ultimoSig = '';
   let timer = null;
 
@@ -489,6 +632,7 @@ function monitorarPaginaPausas(configInicial) {
     const txt = document.createElement('span');
 
     if (cfg?.confirmada && cfg?.pausas?.length) {
+      confirmadaLocal = true;
       modoSelecao = false;
       document.body.classList.remove('capi-pausa-selecionavel');
       banner.style.background = '#065f46';
@@ -535,7 +679,7 @@ function monitorarPaginaPausas(configInicial) {
         if (chrome.runtime.lastError || !resp?.ok) return;
         if (resp.encontrada && resp.pausas?.length) {
           atualizarBanner({ confirmada: true, pausas: resp.pausas });
-        } else if (!configInicial?.confirmada) {
+        } else if (!confirmadaLocal) {
           atualizarBanner({ confirmada: false });
         }
       });
@@ -579,8 +723,7 @@ function monitorarPaginaPausas(configInicial) {
 
 async function injetarMonitorPausas(tabId) {
   const { capi_pausa_estado: estado = {} } = await chrome.storage.local.get('capi_pausa_estado');
-  const agora = new Date();
-  const confirmada = pausaAindaValidaNoTurno(estado, turnoAtual(agora), agora);
+  const confirmada = pausaAindaValida(estado, new Date());
   await chrome.scripting.executeScript({
     target: { tabId, frameIds: [0] },
     func: monitorarPaginaPausas,
@@ -588,7 +731,7 @@ async function injetarMonitorPausas(tabId) {
   }).catch(() => {});
 }
 
-// Quem é o usuário: e-mail do Teams comparado com o cadastro da equipe (cophub/api/_equipe.js).
+// Quem é o usuário: e-mail do Teams comparado com o cadastro da equipe.
 async function nomeDoUsuario() {
   const eu = (await capiIdentidadeAtual()) || (await capiIdentidadeAtual({ atualizar: true }));
   if (!eu?.email) return eu?.name || '';
@@ -605,59 +748,71 @@ async function nomeDoUsuario() {
   }
 }
 
-async function registrarPausasConfirmadas(linha, turno, estadoAnterior = {}, { salvarNome = false, notificarSempre = false } = {}) {
-  const pausas = (linha?.pausas || []).filter((p) => p?.tipo && /^\d{1,2}:\d{2}$/.test(String(p.hora || '')));
+async function registrarPausasConfirmadas(linha, diaOp, estadoAnterior = {}, { salvarNome = false, notificarSempre = false } = {}) {
+  const pausas = ordenarPausas(
+    (linha?.pausas || []).filter((p) => p?.tipo && /^\d{1,2}:\d{2}$/.test(String(p.hora || '')))
+  );
   if (!pausas.length) return null;
 
   const hash = hashPausas(pausas);
   const mudou =
-    estadoAnterior.pausasConfirmadasTurno !== turno ||
+    estadoAnterior.pausasConfirmadasDia !== diaOp ||
     estadoAnterior.pausasHash !== hash ||
     Boolean(estadoAnterior.aguardandoConfirmacao);
 
   const novoEstado = {
     ...estadoAnterior,
-    turno,
-    pausasConfirmadasTurno: turno,
+    diaOp,
+    pausasConfirmadasDia: diaOp,
     pausasHash: hash,
     nomeConfirmado: linha.nome,
     pausas,
     aguardandoConfirmacao: false,
+    tentativasSemNome: 0,
     marcadoEm: Date.now()
   };
 
   const salvar = { capi_pausa_estado: novoEstado };
   if (salvarNome && linha.nome) salvar.capi_pausa_nome = linha.nome;
   await chrome.storage.local.set(salvar);
+  limparNotificacoesSemPausa();
 
   if (mudou || notificarSempre) {
     await capiToast(
       `Já marquei os seus horários de pausa (${formatarPausas(pausas)}) e irei te lembrar quando chegar a hora.`,
-      `pausa-ok-${turno}-${hash}`,
-      { id: `capi-pausas:ok:${Date.now()}`, forcar: true, prioridade: 2 }
+      `pausa-ok-${diaOp}-${hash}`,
+      {
+        id: 'capi-pausas-ok',
+        cooldownMs: COOLDOWN_SEM_PAUSA_MS,
+        forcar: notificarSempre,
+        prioridade: 2
+      }
     );
   }
   return novoEstado;
 }
 
-async function avisarSemPausa(turno, estadoAnterior = {}) {
-  if (estadoAnterior.avisoSemPausaTurno === turno && estadoAnterior.aguardandoConfirmacao) return estadoAnterior;
+async function avisarSemPausa(diaOp, estadoAnterior = {}) {
+  const agora = Date.now();
+  if (estadoAnterior.avisoSemPausaDia === diaOp) return estadoAnterior;
+  if (agora - (estadoAnterior.avisoSemPausaEm || 0) < COOLDOWN_SEM_PAUSA_MS) return estadoAnterior;
+
   const novoEstado = {
     ...estadoAnterior,
-    turno,
+    diaOp,
     aguardandoConfirmacao: true,
-    avisoSemPausaTurno: turno,
-    avisoSemPausaEm: Date.now()
+    avisoSemPausaDia: diaOp,
+    avisoSemPausaEm: agora
   };
   await chrome.storage.local.set({ capi_pausa_estado: novoEstado });
   await capiToast(
     'Acesse o site de pausas para ver seus horários de pausa.',
-    `pausa-sem-${turno}`,
+    `pausa-sem-${diaOp}`,
     {
-      id: `capi-pausas:abrir:${Date.now()}`,
+      id: 'capi-pausas-abrir',
       abrirUrl: PAUSAS_URL,
-      forcar: true,
-      persistente: true,
+      cooldownMs: COOLDOWN_SEM_PAUSA_MS,
+      persistente: false,
       prioridade: 2
     }
   );
@@ -669,27 +824,25 @@ async function tratarEscalaCapturada(linhas) {
   if (!validas.length) return { ok: true, encontrada: false };
 
   const agora = new Date();
-  const turno = turnoAtual(agora);
+  const diaOp = diaOperacional(agora);
   const d = await chrome.storage.local.get(['capi_pausa_nome', 'capi_escala', 'capi_pausa_estado']);
   const estado = d.capi_pausa_estado || {};
 
-  // Faz merge das linhas já capturadas no turno para não apagar outra equipe
   const mapa = new Map();
-  if (d.capi_escala?.turno === turno && Array.isArray(d.capi_escala.linhas)) {
+  if (d.capi_escala?.diaOp === diaOp && Array.isArray(d.capi_escala.linhas)) {
     for (const item of d.capi_escala.linhas) mapa.set(limpo(item.nome), item);
   }
   for (const item of validas) mapa.set(limpo(item.nome), item);
-  await chrome.storage.local.set({ capi_escala: { turno, em: Date.now(), linhas: [...mapa.values()] } });
+  await chrome.storage.local.set({ capi_escala: { diaOp, em: Date.now(), linhas: [...mapa.values()] } });
 
   const nome = limpo(d.capi_pausa_nome || (await nomeDoUsuario()));
   const eu = nome ? buscarMinhaLinha(validas, nome) : null;
   if (eu) {
-    const novo = await registrarPausasConfirmadas(eu, turno, estado);
+    const novo = await registrarPausasConfirmadas(eu, diaOp, estado);
     return { ok: true, encontrada: true, nome: eu.nome, pausas: novo?.pausas || eu.pausas };
   }
 
-  // Se já confirmou neste turno, não limpa ao olhar a aba de outra equipe
-  if (pausaAindaValidaNoTurno(estado, turno, agora)) {
+  if (pausaAindaValida(estado, agora)) {
     return { ok: true, encontrada: true, nome: estado.nomeConfirmado, pausas: estado.pausas, mantida: true };
   }
   return { ok: true, encontrada: false };
@@ -700,67 +853,82 @@ async function tratarPausaEscolhida(msg) {
   const pausas = (Array.isArray(msg?.pausas) ? msg.pausas : []).filter((p) => p?.tipo && /^\d{1,2}:\d{2}$/.test(String(p.hora || '')));
   if (!nome || !pausas.length) return { ok: false, error: 'Linha de pausa inválida.' };
 
-  const turno = turnoAtual(new Date());
+  const diaOp = diaOperacional(new Date());
   const { capi_pausa_estado: estado = {} } = await chrome.storage.local.get('capi_pausa_estado');
-  const novo = await registrarPausasConfirmadas({ nome, pausas }, turno, estado, { salvarNome: true, notificarSempre: true });
+  const novo = await registrarPausasConfirmadas({ nome, pausas }, diaOp, estado, { salvarNome: true, notificarSempre: true });
   return { ok: true, nome, pausas: novo?.pausas || pausas };
 }
 
 let verificandoPausas = false;
 
 async function verificarPausas() {
+  await varrerBadgePreso().catch(() => {});
   if (verificandoPausas) return;
   if ((await prefsCapi()).falar === false) return;
   verificandoPausas = true;
   try {
     const d = await chrome.storage.local.get(['capi_pausa_nome', 'capi_escala', 'capi_pausa_estado']);
     const agora = new Date();
-    const turno = turnoAtual(agora);
+    const diaOp = diaOperacional(agora);
     let estado = d.capi_pausa_estado || {};
 
-    if (!pausaAindaValidaNoTurno(estado, turno, agora)) {
+    if (!pausaAindaValida(estado, agora)) {
       const nome = limpo(d.capi_pausa_nome || (await nomeDoUsuario()));
       if (!nome) {
-        estado = await avisarSemPausa(turno, estado);
+        const tentativas = (estado.tentativasSemNome || 0) + 1;
+        estado = { ...estado, tentativasSemNome: tentativas };
+        await chrome.storage.local.set({ capi_pausa_estado: estado });
+        // Dá tempo para o background ler o Teams antes de avisar que não achou a pausa.
+        if (tentativas < 2) return;
+        estado = await avisarSemPausa(diaOp, estado);
         return;
       }
 
-      let escala = d.capi_escala;
-      let eu = escala?.turno === turno ? buscarMinhaLinha(escala.linhas, nome) : null;
+      if (estado.tentativasSemNome) {
+        estado = { ...estado, tentativasSemNome: 0 };
+        await chrome.storage.local.set({ capi_pausa_estado: estado });
+      }
 
-      if (escala?.turno !== turno || (!eu && Date.now() - (escala?.em || 0) > 15 * 60e3)) {
+      let escala = d.capi_escala;
+      let eu = escala?.diaOp === diaOp ? buscarMinhaLinha(escala.linhas, nome) : null;
+
+      if (escala?.diaOp !== diaOp || (!eu && Date.now() - (escala?.em || 0) > 15 * 60e3)) {
         const linhas = await baixarEscala();
-        escala = { turno, em: Date.now(), linhas };
+        escala = { diaOp, em: Date.now(), linhas };
         await chrome.storage.local.set({ capi_escala: escala });
         eu = buscarMinhaLinha(linhas, nome);
       }
 
       if (eu?.pausas?.length) {
-        estado = (await registrarPausasConfirmadas(eu, turno, estado)) || estado;
+        estado = (await registrarPausasConfirmadas(eu, diaOp, estado)) || estado;
       } else {
-        estado = await avisarSemPausa(turno, estado);
+        estado = await avisarSemPausa(diaOp, estado);
         return;
       }
+    } else {
+      limparNotificacoesSemPausa();
     }
 
-    if (pausaAindaValidaNoTurno(estado, turno, agora)) {
-      const refTurno = estado.pausasConfirmadasTurno || turno;
+    if (pausaAindaValida(estado, agora)) {
+      const refDia = estado.pausasConfirmadasDia || diaOp;
       const min = agora.getHours() * 60 + agora.getMinutes();
       for (const p of estado.pausas || []) {
         const mHora = String(p.hora || '').match(/^(\d{1,2}):(\d{2})$/);
         if (!mHora) continue;
         const falta = (Number(mHora[1]) * 60 + Number(mHora[2]) - min + 1440) % 1440;
         if (falta === 0) {
-          await capiToast(`Hora da sua pausa ${p.tipo} (${p.hora}).`, `pausa-${refTurno}-${p.hora}-agora`, {
-            id: `capi-pausas:agora:${p.hora}:${Date.now()}`,
-            persistente: true,
+          await capiToast(`Hora da sua pausa ${p.tipo} (${p.hora}).`, `pausa-${refDia}-${p.hora}-agora`, {
+            id: `capi-pausas-agora-${p.tipo}`,
+            cooldownMs: COOLDOWN_SEM_PAUSA_MS,
+            persistente: false,
             prioridade: 2
           });
         } else if (falta === 1 || falta === 2) {
           const txtMin = falta === 1 ? '1 minuto' : '2 minutos';
-          await capiToast(`Sua pausa ${p.tipo} começa em ${txtMin} (${p.hora}).`, `pausa-${refTurno}-${p.hora}-aviso`, {
-            id: `capi-pausas:aviso:${p.hora}:${Date.now()}`,
-            persistente: true,
+          await capiToast(`Sua pausa ${p.tipo} começa em ${txtMin} (${p.hora}).`, `pausa-${refDia}-${p.hora}-aviso`, {
+            id: `capi-pausas-aviso-${p.tipo}`,
+            cooldownMs: COOLDOWN_SEM_PAUSA_MS,
+            persistente: false,
             prioridade: 2
           });
         }
@@ -771,6 +939,7 @@ async function verificarPausas() {
   }
 }
 
+// ---------- Eventos e limpeza automática ----------
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const url = changeInfo.url || (changeInfo.status === 'complete' ? tab?.url : '');
   if (!url || !/^https?:\/\//i.test(url)) return;
@@ -792,21 +961,42 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   else verificarLinkCapi(tab.url).catch((e) => console.warn('[Capi] falas link:', e));
 });
 
+chrome.action.onClicked.addListener(() => {
+  limparBadgeFala({ forcar: true }).catch(() => {});
+});
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === 'capi-sidepanel') limparBadgeFala({ forcar: true }).catch(() => {});
+});
+
 chrome.notifications.onClicked.addListener((id) => {
-  if (id.startsWith('capi-pausas:abrir')) {
+  if (id.startsWith('capi-')) limparBadgeFala({ forcar: true }).catch(() => {});
+  if (id === 'capi-pausas-abrir' || id.startsWith('capi-pausas:abrir')) {
     chrome.tabs.create({ url: PAUSAS_URL, active: true }).catch(() => {});
   }
 });
 
+chrome.notifications.onClosed.addListener((id) => {
+  if (id.startsWith('capi-')) limparBadgeFala({ forcar: true }).catch(() => {});
+});
+
 chrome.alarms.get('capi-pausas').then((a) => {
-  if (!a) chrome.alarms.create('capi-pausas', { delayInMinutes: 0.5, periodInMinutes: 1 });
+  if (!a) chrome.alarms.create('capi-pausas', { delayInMinutes: 1.5, periodInMinutes: 1 });
 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'capi-pausas') verificarPausas().catch(console.warn);
   if (a.name === BADGE_ALARM) limparBadgeFala().catch(console.warn);
 });
-chrome.runtime.onInstalled.addListener(() => { verificarPausas().catch(console.warn); });
-chrome.runtime.onStartup.addListener(() => { verificarPausas().catch(console.warn); });
+
+chrome.runtime.onInstalled.addListener(() => {
+  // Não roda verificarPausas() no instante da instalação para evitar corrida com a leitura do Teams.
+  chrome.alarms.create('capi-pausas', { delayInMinutes: 1.5, periodInMinutes: 1 });
+  varrerBadgePreso().catch(() => {});
+});
+chrome.runtime.onStartup.addListener(() => {
+  chrome.alarms.create('capi-pausas', { delayInMinutes: 1, periodInMinutes: 1 });
+  varrerBadgePreso().catch(() => {});
+});
 
 // ---------- Layout ----------
 function urlSegura(u) {
@@ -835,7 +1025,6 @@ async function restaurarLayout({ janelas = [], prefs = {} }) {
     if (!abas.length) continue;
     const base = { url: abas.map((a) => a.url), type: j.tipo === 'popup' ? 'popup' : 'normal' };
     const pos = { left: j.left, top: j.top, width: j.width, height: j.height };
-    // Posição fora das telas atuais faz o Chrome recusar: abre sem posição.
     const w = await chrome.windows.create({ ...base, ...pos }).catch(() => chrome.windows.create(base));
     for (const [i, a] of abas.entries()) {
       if (w.tabs?.[i] && (a.fixa || a.ativa)) await chrome.tabs.update(w.tabs[i].id, { pinned: !!a.fixa, ...(a.ativa && { active: true }) });
@@ -846,6 +1035,11 @@ async function restaurarLayout({ janelas = [], prefs = {} }) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, responder) => {
+  if (msg?.type === 'CAPI_CHAT_MESSAGE' || msg?.type === 'CAPI_ASK_AI') {
+    limparBadgeFala({ forcar: true }).catch(() => {});
+    return false;
+  }
+
   if (msg?.type === 'CAPI_FALAR') {
     (async () => {
       const texto = String(msg.texto || '').trim();
@@ -860,7 +1054,8 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
         forcar: Boolean(msg.forcar),
         cooldownMs: typeof msg.cooldownMs === 'number' ? msg.cooldownMs : undefined,
         chaveExtra,
-        abrirUrl: /^https?:\/\//i.test(msg.abrirUrl || '') ? msg.abrirUrl : undefined
+        abrirUrl: /^https?:\/\//i.test(msg.abrirUrl || '') ? msg.abrirUrl : undefined,
+        salvarNoChat: msg.salvarNoChat !== false
       });
       responder({ ok });
     })().catch(() => responder({ ok: false }));
@@ -882,3 +1077,7 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   acoes[msg.type]().then(responder, (e) => responder({ ok: false, error: e.message }));
   return true;
 });
+
+// Inicialização imediata ao carregar o service worker.
+instalarHookGemini();
+varrerBadgePreso().catch(() => {});
