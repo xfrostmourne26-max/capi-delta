@@ -685,3 +685,62 @@ prefFalar.addEventListener('change', () => chrome.storage.local.set({ capi_prefs
 const prefPausa = document.getElementById('pref-pausa-nome');
 chrome.storage.local.get('capi_pausa_nome', (d) => { prefPausa.value = d.capi_pausa_nome || ''; });
 prefPausa.addEventListener('change', () => chrome.storage.local.set({ capi_pausa_nome: prefPausa.value.trim(), capi_escala: null }));
+
+/* ------------------------------------------------------------------ */
+/* Recebe falas/avisos da Capi direto no painel lateral                */
+/* ------------------------------------------------------------------ */
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type !== 'CAPI_SIDEPANEL_FALAR') return false;
+
+  // Ignora quando sidepanel.html está aberto como aba de Opções ou estiver oculto.
+  if (capiWindowId === null || document.visibilityState !== 'visible') {
+    sendResponse({ ok: false });
+    return false;
+  }
+
+  const texto = String(msg.texto || '').trim();
+  if (!texto) {
+    sendResponse({ ok: false });
+    return false;
+  }
+
+  // Evita duplicar se já for a última mensagem exibida no chat.
+  const ultimaMsg = log.lastElementChild;
+  const jaNaTela = ultimaMsg?.classList.contains('bot') && ultimaMsg.textContent.trim() === texto;
+  if (!jaNaTela) {
+    add(texto, 'bot');
+  }
+
+  if (msg.abrirUrl) {
+    const box = document.createElement('div');
+    box.className = 'act';
+    const btn = document.createElement('button');
+    btn.textContent = msg.acaoLabel || 'Abrir';
+    btn.onclick = () => {
+      chrome.runtime.sendMessage({ type: 'CAPI_ABRIR_URL', url: msg.abrirUrl });
+      box.remove();
+    };
+    const fechar = document.createElement('button');
+    fechar.textContent = 'Fechar';
+    fechar.className = 'sec';
+    fechar.onclick = () => box.remove();
+    box.append(btn, fechar);
+    log.appendChild(box);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  // Salva no histórico se o extras.js ainda não tiver gravado (ex.: aviso vindo do Teams/sistema).
+  if (!msg.jaSalvoNoChat && Gemini) {
+    Gemini.loadHistory()
+      .then((hist) => {
+        const lista = Array.isArray(hist) ? hist : [];
+        if (lista.slice(-5).some((m) => m?.role === 'model' && String(m.text || '').trim() === texto)) return;
+        lista.push({ role: 'model', text: texto });
+        return Gemini.saveHistory(lista);
+      })
+      .catch(() => {});
+  }
+
+  sendResponse({ ok: true });
+  return false;
+});

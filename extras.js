@@ -1,4 +1,4 @@
-// Capi 3.14 (corrigido): falas no chat, badge confiável, pausas NR-17 e layout.
+// Capi 3.14 (corrigido): prioridade ao balão interativo, fallback Windows, pausas NR-17 e layout.
 const PAUSAS_URL = 'https://analyst-relief-app.lovable.app/publico';
 const PREFS_LAYOUT = ['capi_prefs', 'capi_theme', 'capi_colar_modo', 'capi_quickbar_ui', 'capi_quickbar_dir', 'capi_sistema_pref', 'c2s_separator'];
 const COOLDOWN_FALA_MS = 4 * 3600e3;
@@ -12,10 +12,162 @@ let timerBadge = null;
 let filaChat = Promise.resolve();
 
 const prefsCapi = async () => (await chrome.storage.local.get('capi_prefs')).capi_prefs || {};
-
-// "Capi muda": nenhuma notificação sai quando a preferência está desligada.
 const notificarOriginal = chrome.notifications.create.bind(chrome.notifications);
-chrome.notifications.create = async (...args) => ((await prefsCapi()).falar === false ? '' : notificarOriginal(...args));
+
+// ---------- Roteamento: Balão interativo -> SidePanel -> Windows ----------
+function enviarTabComTimeout(tabId, msg, options = {}, timeoutMs = 750) {
+  return new Promise((resolve) => {
+    let finalizado = false;
+    const done = (val) => {
+      if (finalizado) return;
+      finalizado = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    try {
+      chrome.tabs.sendMessage(tabId, msg, options, (resp) => {
+        if (chrome.runtime.lastError) return done(null);
+        done(resp ?? null);
+      });
+    } catch (_) {
+      done(null);
+    }
+  });
+}
+
+function enviarRuntimeComTimeout(msg, timeoutMs = 450) {
+  return new Promise((resolve) => {
+    let finalizado = false;
+    const done = (val) => {
+      if (finalizado) return;
+      finalizado = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    try {
+      chrome.runtime.sendMessage(msg, (resp) => {
+        if (chrome.runtime.lastError) return done(null);
+        done(resp ?? null);
+      });
+    } catch (_) {
+      done(null);
+    }
+  });
+}
+
+function ehAbaScriptavelParaBalao(tab) {
+  if (typeof abaScriptavel === 'function') return abaScriptavel(tab);
+  return Boolean(tab?.id && /^https?:\/\//i.test(tab.url || '') && !tab.discarded && tab.status !== 'unloaded');
+}
+
+async function obterAbaFocadaParaBalao() {
+  const wins = await chrome.windows.getAll({ populate: true }).catch(() => []);
+  const win = wins.find((w) => w.focused && w.type !== 'devtools' && w.state !== 'minimized');
+  if (!win) return { win: null, tab: null };
+  const tab = (win.tabs || []).find((t) => t.active) || null;
+  return { win, tab };
+}
+
+async function tentarExibirNoBalao(payload) {
+  const { win, tab } = await obterAbaFocadaParaBalao();
+  if (!win) return { ok: false, motivo: 'janela-sem-foco' };
+
+  if (tab && ehAbaScriptavelParaBalao(tab)) {
+    const respBalao = await enviarTabComTimeout(
+      tab.id,
+      { type: 'CAPI_BALAO_FALAR', ...payload },
+      { frameId: 0 },
+      750
+    );
+    if (respBalao?.ok === true) {
+      return { ok: true, canal: respBalao.canal || 'balao' };
+    }
+  }
+
+  if (typeof painelLateralAberto === 'function' && painelLateralAberto(win.id)) {
+    const respPainel = await enviarRuntimeComTimeout(
+      { type: 'CAPI_SIDEPANEL_FALAR', ...payload },
+      450
+    );
+    if (respPainel?.ok === true) {
+      return { ok: true, canal: 'sidepanel' };
+    }
+  }
+
+  return { ok: false, motivo: 'indisponivel' };
+}
+
+function derivarAcaoNotificacao(id) {
+  const s = String(id || '');
+  if (s === 'capi-pausas-abrir' || s.startsWith('capi-pausas:abrir')) {
+    return { abrirUrl: PAUSAS_URL, acaoLabel: 'Abrir site de pausas' };
+  }
+  if (s.startsWith('teams:')) {
+    const parts = s.split(':');
+    let targetUrl = typeof CAPI_CONFIG !== 'undefined' ? CAPI_CONFIG.TEAMS_NEWS?.URL : '';
+    if (parts.length >= 3) {
+      try {
+        const decoded = decodeURIComponent(parts[1]);
+        if (typeof isAllowedUrl !== 'function' || isAllowedUrl(decoded)) targetUrl = decoded;
+      } catch (_) {}
+    }
+    return targetUrl ? { abrirUrl: targetUrl, acaoLabel: 'Abrir no Teams' } : {};
+  }
+  if (s.startsWith('capi-update:') && typeof GITHUB_RELEASES_URL === 'string') {
+    return { abrirUrl: GITHUB_RELEASES_URL, acaoLabel: 'Baixar atualização' };
+  }
+  return {};
+}
+
+// Intercepta chamadas diretas de chrome.notifications.create (Teams, update, ACTIONS.notify):
+// respeita "Capi muda" e usa o balão interativo antes de recorrer à notificação do Windows.
+chrome.notifications.create = async (arg1, arg2, arg3) => {
+  const temId = typeof arg1 === 'string';
+  const id = temId ? arg1 : `capi-notif:${Date.now()}`;
+  const opts = temId ? (arg2 || {}) : (arg1 || {});
+  const cb = typeof arg3 === 'function' ? arg3 : (typeof arg2 === 'function' ? arg2 : null);
+
+  if ((await prefsCapi()).falar === false) {
+    if (cb) cb('');
+    return '';
+  }
+
+  if (id !== 'capi-acesso' && opts?.message) {
+    const acao = derivarAcaoNotificacao(id);
+    const exibiu = await tentarExibirNoBalao({
+      id,
+      titulo: String(opts.title || 'Capi 🦫'),
+      texto: String(opts.message),
+      abrirUrl: acao.abrirUrl || '',
+      acaoLabel: acao.acaoLabel || '',
+      duracaoMs: 12000,
+      persistente: Boolean(opts.requireInteraction),
+      jaSalvoNoChat: false,
+      motivo: id.startsWith('teams:') ? 'teams' : 'sistema'
+    });
+    if (exibiu.ok) {
+      if (cb) cb(id);
+      return id;
+    }
+  }
+
+  const args = temId ? [arg1, arg2] : [opts];
+  return new Promise((resolve) => {
+    try {
+      notificarOriginal(...args, (createdId) => {
+        void chrome.runtime.lastError;
+        const finalId = createdId || id;
+        if (cb) cb(finalId);
+        resolve(finalId);
+      });
+    } catch (_) {
+      if (cb) cb('');
+      resolve('');
+    }
+  });
+};
 
 function criarNotificacao(id, opts) {
   return new Promise((resolve, reject) => {
@@ -58,7 +210,6 @@ async function limparBadgeFala({ forcar = false } = {}) {
   clearTimeout(timerBadge);
   timerBadge = null;
   await chrome.storage.local.remove('capi_badge_ate').catch(() => {});
-  // Limpa sempre antes de syncImportantBadge() para um erro lá nunca deixar o "!" preso.
   await chrome.action.setBadgeText({ text: '' }).catch(() => {});
   await chrome.action.setTitle({ title: 'Capi | clique para abrir o painel' }).catch(() => {});
   if (typeof syncImportantBadge === 'function') {
@@ -93,8 +244,8 @@ function registrarFalaNoChat(texto) {
   return filaChat;
 }
 
-// Fallback visual caso notificações do Windows/Chrome estejam bloqueadas.
-function exibirToastNoDom(texto, abrirUrl) {
+// Último fallback visual só se tanto o balão quanto as notificações do Windows estiverem bloqueados.
+function exibirToastNoDom(texto, abrirUrl, acaoLabel) {
   const id = 'capi-toast-fallback-host';
   document.getElementById(id)?.remove();
 
@@ -123,7 +274,7 @@ function exibirToastNoDom(texto, abrirUrl) {
 
   if (abrirUrl) {
     const btn = document.createElement('button');
-    btn.textContent = 'Abrir site de pausas';
+    btn.textContent = acaoLabel || 'Abrir link';
     btn.style.cssText = 'margin-top:9px;border:0;background:#2563eb;color:#fff;font-weight:600;font-size:12px;padding:6px 10px;border-radius:7px;cursor:pointer;';
     btn.onclick = () => {
       window.open(abrirUrl, '_blank', 'noopener');
@@ -137,13 +288,13 @@ function exibirToastNoDom(texto, abrirUrl) {
   setTimeout(() => host.remove(), 12000);
 }
 
-async function mostrarAvisoNaAbaAtiva(texto, abrirUrl) {
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+async function mostrarAvisoNaAbaAtiva(texto, abrirUrl, acaoLabel) {
+  const { tab } = await obterAbaFocadaParaBalao();
   if (!tab?.id || !/^https?:\/\//i.test(tab.url || '')) return;
   await chrome.scripting.executeScript({
     target: { tabId: tab.id, frameIds: [0] },
     func: exibirToastNoDom,
-    args: [texto, abrirUrl || '']
+    args: [texto, abrirUrl || '', acaoLabel || '']
   }).catch(() => {});
 }
 
@@ -169,10 +320,31 @@ async function capiToast(texto, chave = texto, opcoes = {}) {
   if (opcoes.chaveExtra) ditas[opcoes.chaveExtra] = agora;
   await chrome.storage.local.set({ capi_ditas: ditas });
 
-  if (opcoes.salvarNoChat !== false) {
+  const salvarNoChat = opcoes.salvarNoChat !== false;
+  if (salvarNoChat) {
     await registrarFalaNoChat(msg);
   }
 
+  const notifId = opcoes.id || `capi-fala:${agora}`;
+  const titulo = opcoes.titulo || 'Capi 🦫';
+  const acaoLabel = opcoes.acaoLabel || (opcoes.abrirUrl === PAUSAS_URL ? 'Abrir site de pausas' : '');
+
+  // 1) Se o balão interativo (ou painel lateral aberto na janela em foco) exibir,
+  // NÃO dispara notificação do Windows nem badge "!".
+  const exibiu = await tentarExibirNoBalao({
+    id: notifId,
+    titulo,
+    texto: msg,
+    abrirUrl: opcoes.abrirUrl || '',
+    acaoLabel,
+    duracaoMs: opcoes.duracaoMs || 12000,
+    persistente: Boolean(opcoes.persistente),
+    jaSalvoNoChat: salvarNoChat,
+    motivo: opcoes.motivo || 'fala'
+  });
+  if (exibiu.ok) return true;
+
+  // 2) Fallback: balão desativado ou indisponível -> notificação do Windows + badge temporário.
   const iconUrl = typeof capiIconeAtual === 'function'
     ? capiIconeAtual(128)
     : chrome.runtime.getURL('icons/capi-icon-default-128.png');
@@ -186,20 +358,19 @@ async function capiToast(texto, chave = texto, opcoes = {}) {
   timerBadge = setTimeout(() => limparBadgeFala().catch(() => {}), BADGE_DURACAO_MS);
   chrome.alarms.create(BADGE_ALARM, { delayInMinutes: 1 });
 
-  const notifId = opcoes.id || `capi-fala:${agora}`;
   try {
     const nivel = await new Promise((resolve) =>
       chrome.notifications.getPermissionLevel((lvl) => resolve(lvl))
     );
     if (nivel === 'denied') {
       console.warn('[Capi] Notificações bloqueadas no navegador/SO:', msg);
-      await mostrarAvisoNaAbaAtiva(msg, opcoes.abrirUrl).catch(() => {});
+      await mostrarAvisoNaAbaAtiva(msg, opcoes.abrirUrl, acaoLabel).catch(() => {});
       return false;
     }
     await criarNotificacao(notifId, {
       type: 'basic',
       iconUrl,
-      title: opcoes.titulo || 'Capi 🦫',
+      title: titulo,
       message: msg,
       priority: opcoes.prioridade ?? 1,
       requireInteraction: Boolean(opcoes.persistente)
@@ -207,7 +378,7 @@ async function capiToast(texto, chave = texto, opcoes = {}) {
     return true;
   } catch (err) {
     console.warn('[Capi] Falha ao criar notificação:', err);
-    await mostrarAvisoNaAbaAtiva(msg, opcoes.abrirUrl).catch(() => {});
+    await mostrarAvisoNaAbaAtiva(msg, opcoes.abrirUrl, acaoLabel).catch(() => {});
     return false;
   }
 }
@@ -309,7 +480,8 @@ async function verificarLinkCapi(rawUrl) {
   const achou = extrairFalaParaUrl(rawUrl, falas);
   if (!achou) return;
   await capiToast(achou.texto, `site:${achou.dominio}`, {
-    id: `capi-fala:${achou.dominio}`
+    id: `capi-fala:${achou.dominio}`,
+    motivo: 'link'
   });
 }
 
@@ -385,7 +557,6 @@ const ordenarPausas = (pausas) => [...(pausas || [])].sort((a, b) => String(a.ti
 const hashPausas = (pausas) => ordenarPausas(pausas).map((p) => `${p.tipo}@${p.hora}`).join('|');
 const formatarPausas = (pausas) => ordenarPausas(pausas).map((p) => `${p.tipo} ${p.hora}`).join(', ');
 
-// Dia operacional vira às 05:00 da manhã: turnos que cruzam 12:00, 18:00 ou 00:00 continuam no mesmo dia.
 function diaOperacional(agora = new Date()) {
   const c = new Date(agora.getTime() - 5 * 3600e3);
   return `${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, '0')}-${String(c.getDate()).padStart(2, '0')}`;
@@ -441,7 +612,6 @@ function formatarRespostaPausas(estado, agora = new Date()) {
   return `${cabecalho} Sua próxima pausa é ${prox.tipo} às ${prox.hora} (daqui a ${h}h${m ? String(m).padStart(2, '0') : ''}).`;
 }
 
-// Intercepta perguntas ao Gemini no service worker: responde pausa direto e injeta contexto nas demais.
 function instalarHookGemini() {
   if (typeof CapiGemini?.askGemini !== 'function' || CapiGemini.__capiPausasHook) return;
   const original = CapiGemini.askGemini.bind(CapiGemini);
@@ -459,7 +629,6 @@ function instalarHookGemini() {
     }
 
     const clonadas = lista.map((m) => ({ ...m }));
-    // Se o chat começar com uma fala automática da Capi (model), omite só no envio para a API.
     while (clonadas.length && clonadas[0]?.role !== 'user') clonadas.shift();
     if (clonadas.length && clonadas[clonadas.length - 1]?.role === 'user') {
       const horaStr = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
@@ -472,7 +641,6 @@ function instalarHookGemini() {
   };
 }
 
-// Função autocontida: roda dentro da aba oculta aberta por baixarEscala()
 async function lerTodasAsEquipesNoDom() {
   const limparTexto = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
   const expandirLinha = (tr) => {
@@ -550,7 +718,6 @@ async function baixarEscala() {
   }
 }
 
-// Função autocontida: roda na aba de pausas aberta pelo próprio operador
 function monitorarPaginaPausas(configInicial) {
   const BANNER_ID = 'capi-pausa-banner';
   const STYLE_ID = 'capi-pausa-style';
@@ -731,7 +898,6 @@ async function injetarMonitorPausas(tabId) {
   }).catch(() => {});
 }
 
-// Quem é o usuário: e-mail do Teams comparado com o cadastro da equipe.
 async function nomeDoUsuario() {
   const eu = (await capiIdentidadeAtual()) || (await capiIdentidadeAtual({ atualizar: true }));
   if (!eu?.email) return eu?.name || '';
@@ -785,7 +951,8 @@ async function registrarPausasConfirmadas(linha, diaOp, estadoAnterior = {}, { s
         id: 'capi-pausas-ok',
         cooldownMs: COOLDOWN_SEM_PAUSA_MS,
         forcar: notificarSempre,
-        prioridade: 2
+        prioridade: 2,
+        motivo: 'pausa-ok'
       }
     );
   }
@@ -811,9 +978,11 @@ async function avisarSemPausa(diaOp, estadoAnterior = {}) {
     {
       id: 'capi-pausas-abrir',
       abrirUrl: PAUSAS_URL,
+      acaoLabel: 'Abrir site de pausas',
       cooldownMs: COOLDOWN_SEM_PAUSA_MS,
       persistente: false,
-      prioridade: 2
+      prioridade: 2,
+      motivo: 'pausa-abrir'
     }
   );
   return novoEstado;
@@ -878,7 +1047,6 @@ async function verificarPausas() {
         const tentativas = (estado.tentativasSemNome || 0) + 1;
         estado = { ...estado, tentativasSemNome: tentativas };
         await chrome.storage.local.set({ capi_pausa_estado: estado });
-        // Dá tempo para o background ler o Teams antes de avisar que não achou a pausa.
         if (tentativas < 2) return;
         estado = await avisarSemPausa(diaOp, estado);
         return;
@@ -921,7 +1089,8 @@ async function verificarPausas() {
             id: `capi-pausas-agora-${p.tipo}`,
             cooldownMs: COOLDOWN_SEM_PAUSA_MS,
             persistente: false,
-            prioridade: 2
+            prioridade: 2,
+            motivo: 'pausa-agora'
           });
         } else if (falta === 1 || falta === 2) {
           const txtMin = falta === 1 ? '1 minuto' : '2 minutos';
@@ -929,7 +1098,8 @@ async function verificarPausas() {
             id: `capi-pausas-aviso-${p.tipo}`,
             cooldownMs: COOLDOWN_SEM_PAUSA_MS,
             persistente: false,
-            prioridade: 2
+            prioridade: 2,
+            motivo: 'pausa-aviso'
           });
         }
       }
@@ -989,7 +1159,6 @@ chrome.alarms.onAlarm.addListener((a) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  // Não roda verificarPausas() no instante da instalação para evitar corrida com a leitura do Teams.
   chrome.alarms.create('capi-pausas', { delayInMinutes: 1.5, periodInMinutes: 1 });
   varrerBadgePreso().catch(() => {});
 });
@@ -1040,6 +1209,20 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
     return false;
   }
 
+  if (msg?.type === 'CAPI_ABRIR_URL') {
+    const url = String(msg.url || '');
+    const permitida = ehUrlDePausas(url)
+      || (typeof GITHUB_RELEASES_URL === 'string' && url === GITHUB_RELEASES_URL)
+      || (typeof isAllowedUrl === 'function' && isAllowedUrl(url));
+    if (permitida) {
+      chrome.tabs.create({ url, active: true }).catch(() => {});
+      responder({ ok: true });
+    } else {
+      responder({ ok: false, error: 'URL não permitida.' });
+    }
+    return false;
+  }
+
   if (msg?.type === 'CAPI_FALAR') {
     (async () => {
       const texto = String(msg.texto || '').trim();
@@ -1055,6 +1238,7 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
         cooldownMs: typeof msg.cooldownMs === 'number' ? msg.cooldownMs : undefined,
         chaveExtra,
         abrirUrl: /^https?:\/\//i.test(msg.abrirUrl || '') ? msg.abrirUrl : undefined,
+        acaoLabel: msg.acaoLabel ? String(msg.acaoLabel) : undefined,
         salvarNoChat: msg.salvarNoChat !== false
       });
       responder({ ok });
@@ -1078,6 +1262,5 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   return true;
 });
 
-// Inicialização imediata ao carregar o service worker.
 instalarHookGemini();
 varrerBadgePreso().catch(() => {});
