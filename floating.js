@@ -133,13 +133,40 @@
     if (window === window.top && !document.hidden) chrome.runtime.sendMessage({ type: 'CAPI_FALAR', texto: t });
     return;
   }
-  balao.textContent = t;
-  balao.hidden = false;
-  acordar();
-  estado('fala', 3500);
-  clearTimeout(timer);
-  timer = setTimeout(() => { balao.hidden = true; }, 12000);
+  mostrarBalao(t);
 };
+
+  // Mostra a fala na própria Capi: no mini-chat, se ele estiver aberto; senão, no balãozinho.
+  function mostrarBalao(texto, { abrirUrl, acaoLabel, duracaoMs = 12000, persistente } = {}) {
+    const alvo = mini.hidden ? balao : miniResp;
+    alvo.textContent = texto;
+    if (/^https?:\/\//i.test(abrirUrl || '')) {
+      const link = document.createElement('a');
+      Object.assign(link, { href: abrirUrl, target: '_blank', rel: 'noopener', textContent: acaoLabel || 'Abrir' });
+      link.style.cssText = 'display:block;margin-top:6px;color:#3d5a80';
+      link.onclick = (e) => e.stopPropagation();
+      alvo.append(link);
+    }
+    acordar();
+    estado('fala', 3500);
+    clearTimeout(timer);
+    if (alvo !== balao) return;
+    balao.hidden = false;
+    if (!persistente) timer = setTimeout(() => { balao.hidden = true; }, duracaoMs);
+  }
+
+  // O background entrega aqui as falas (links, Teams, pausas, avisos). Responder ok evita a notificação do Windows.
+  chrome.runtime.onMessage.addListener((msg, _sender, responder) => {
+    if (msg?.type !== 'CAPI_BALAO_FALAR') return;
+    const pode = host.isConnected && document.visibilityState === 'visible'
+      && prefsAtual.baloes !== false && bolinhaPermitida(prefsAtual);
+    if (pode) {
+      souAAbaEscolhida = true; // o background só envia para a aba focada
+      atualizarVisibilidade();
+      mostrarBalao(String(msg.texto || ''), msg);
+    }
+    responder({ ok: pode, canal: 'balao' });
+  });
 
   let sistemasHosts = []; // hosts de SADE/SISCOP que o Capi já aprendeu (capi_sistemas)
 
@@ -363,7 +390,6 @@
 
   // Falas por site publicadas no CopHub (capi-falas.json). Valor = texto ou lista de textos (sorteia uma).
   let falasAtual = null;
-  let jaFalouSite = false;
   function falaDoSite(falas = falasAtual) {
     const sites = falas?.sites || {};
     const h = location.hostname.replace(/^www\./, '');
@@ -372,13 +398,7 @@
     const v = sites[dom];
     return Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v;
   }
-  function tentarFalarDoSite() {
-    if (jaFalouSite || document.hidden) return;
-    const t = falaDoSite();
-    if (t) { jaFalouSite = true; falar(t); }
-  }
   balao.onclick = abrirMini;
-  setTimeout(tentarFalarDoSite, 2000);
 
   const naoLidas = (inbox = []) => {
     const n = inbox.filter((m) => !m.read);
@@ -394,11 +414,11 @@
     if (d.capi_new_version) falar(FALAS.update(d.capi_new_version));
     else naoLidas(d.capi_inbox);
     if (d.capi_pos) posicionar(d.capi_pos.x, d.capi_pos.y);
-    tentarFalarDoSite();
+   
   });
   chrome.storage.onChanged.addListener((c) => {
     if (c.capi_prefs) { prefsAtual = c.capi_prefs.newValue || {}; atualizarVisibilidade(); }
-    if (c.capi_falas) { falasAtual = c.capi_falas.newValue || null; atualizarVisibilidade(); tentarFalarDoSite(); }
+    if (c.capi_falas) { falasAtual = c.capi_falas.newValue || null; atualizarVisibilidade(); }
     if (c.capi_icon) trocarIcone(c.capi_icon.newValue);
     if (c.capi_pos?.newValue && !arrasto) posicionar(c.capi_pos.newValue.x, c.capi_pos.newValue.y);
     if (document.visibilityState !== 'visible') return;
@@ -427,7 +447,6 @@ function perguntarSeSouEu() {
       souAAbaEscolhida = Boolean(res?.mostrar);
       atualizarVisibilidade();
       if (!souAAbaEscolhida) { mini.hidden = true; balao.hidden = true; }
-      else tentarFalarDoSite();
     });
   } catch (_) {}
 }
@@ -446,7 +465,6 @@ chrome.runtime.onMessage.addListener((msg) => {
     seqPergunta++;
     souAAbaEscolhida = document.visibilityState === 'visible';
     atualizarVisibilidade();
-    if (souAAbaEscolhida) tentarFalarDoSite();
   }
   if (msg?.type === 'CAPI_BOLINHA_ESCONDER') {
     seqPergunta++;

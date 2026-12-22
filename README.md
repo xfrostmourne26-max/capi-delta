@@ -2,13 +2,11 @@
 
 Assistente (chat + atalhos + colagem) que liga o **SADE**, o **SISCOP**, o **Copycom**, o **SANA** e o **Microsoft Teams**.
 
-## Novidades da v3.13.1
+## Novidades da v1.0.0
 
 - **Alt+Shift+Q** volta a abrir *e fechar* o painel lateral: o painel reconecta ao background sempre que ele "dorme" (antes o Capi esquecia que o painel estava aberto e só tentava abrir de novo), o atalho age só na janela atual e a página de opções (aberta numa aba) não é mais confundida com o painel.
 - **Chat limpo**: o aviso de acesso aos sites e o botão *Liberar acesso aos sites* saíram do chat e foram para *Configurações › Acesso aos sites*.
 - **Quem é você (login do CopHub)**: a conta do Teams agora é lida de local/session storage, de tokens e do cache do MSAL, e o Capi consulta as abas do Teams já abertas na hora do pedido (não depende mais de a aba ter sido aberta depois de instalar o Capi). O CopHub mostra o motivo real quando falha (Capi ausente, Teams fechado, domínio não autorizado).
-
-## Novidades da v3.13.0
 
 - **Bolinha segue o usuário**: aparece só na aba que você está vendo, na janela em foco, e reaparece ao trocar de
   aba/janela (o background não guarda mais estado, então não "perde" a bolinha quando o Chrome pausa a extensão).
@@ -26,8 +24,6 @@ Assistente (chat + atalhos + colagem) que liga o **SADE**, o **SISCOP**, o **Cop
 - O login do CopHub pelo Teams (`teams-auth.js`) agora tem o que faltava: `perguntarIdentidadeAoCapi`, `abrirTeams` e
   `AUTH_ENDPOINT`.
 
-## Novidades da v3.12.1
-
 - **Suporte / ideia / dúvida (Teams)**: leva para uma aba do Teams **que já esteja aberta**; sem nenhuma, abre o Teams
   **no navegador**; o app desktop só quando você escolhe *Configurações › Suporte / Teams › Abrir o app do Teams*
   (ou se o navegador não conseguir abrir a web). O Chrome não consegue saber se o app desktop está aberto.
@@ -44,8 +40,6 @@ Uma extensão não consegue se dar essa permissão sozinha; só o Chrome/TI. Pol
 ```json
 { "ExtensionSettings": { "<ID_DO_CAPI>": { "installation_mode": "normal_installed", "runtime_allowed_hosts": ["*://*/*"] } } }
 ```
-
-## Novidades da v3.12.0
 
 - **SADE e SISCOP**: os dois botões de colar agora se chamam **SADE** (só os dados do sistema) e **COPYCOM**
   (dados + texto do Copycom) e **descobrem sozinhos** qual sistema o operador usa. O primeiro botão mostra o nome

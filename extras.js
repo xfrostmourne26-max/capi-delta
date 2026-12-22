@@ -1,4 +1,4 @@
-// Capi 3.14 (corrigido): prioridade ao balão interativo, fallback Windows, pausas NR-17 e layout.
+// Capi 1.0.0: prioridade ao balão interativo, fallback Windows, pausas NR-17 e layout.
 const PAUSAS_URL = 'https://analyst-relief-app.lovable.app/publico';
 const PREFS_LAYOUT = ['capi_prefs', 'capi_theme', 'capi_colar_modo', 'capi_quickbar_ui', 'capi_quickbar_dir', 'capi_sistema_pref', 'c2s_separator'];
 const COOLDOWN_FALA_MS = 4 * 3600e3;
@@ -70,21 +70,27 @@ async function obterAbaFocadaParaBalao() {
   return { win, tab };
 }
 
+async function balaoLigado() {
+  const p = await prefsCapi();
+  return p.bolinha !== 'nunca' && p.baloes !== false;
+}
+
 async function tentarExibirNoBalao(payload) {
-  const { win, tab } = await obterAbaFocadaParaBalao();
+  let { win, tab } = await obterAbaFocadaParaBalao();
+  // Página ainda carregando: espera (até ~10 s) a Capi entrar nela antes de desistir do balão.
+  const ligado = await balaoLigado();
+  let respBalao = null;
+  for (let i = 0; ligado && i < 20 && tab && ehAbaScriptavelParaBalao(tab); i++) {
+    if (tab.status !== 'loading') {
+      respBalao = await enviarTabComTimeout(tab.id, { type: 'CAPI_BALAO_FALAR', ...payload }, { frameId: 0 }, 750);
+      if (respBalao) break; // a Capi da página respondeu
+    }
+    await new Promise((ok) => setTimeout(ok, 500));
+    ({ win, tab } = await obterAbaFocadaParaBalao());
+  }
   if (!win) return { ok: false, motivo: 'janela-sem-foco' };
 
-  if (tab && ehAbaScriptavelParaBalao(tab)) {
-    const respBalao = await enviarTabComTimeout(
-      tab.id,
-      { type: 'CAPI_BALAO_FALAR', ...payload },
-      { frameId: 0 },
-      750
-    );
-    if (respBalao?.ok === true) {
-      return { ok: true, canal: respBalao.canal || 'balao' };
-    }
-  }
+  if (respBalao?.ok === true) return { ok: true, canal: 'balao' };
 
   if (typeof painelLateralAberto === 'function' && painelLateralAberto(win.id)) {
     const respPainel = await enviarRuntimeComTimeout(
@@ -343,6 +349,8 @@ async function capiToast(texto, chave = texto, opcoes = {}) {
     motivo: opcoes.motivo || 'fala'
   });
   if (exibiu.ok) return true;
+  // Fala de link é só conversa: com o balão ligado, nunca vira notificação do Windows.
+  if (opcoes.motivo === 'link' && await balaoLigado()) return false;
 
   // 2) Fallback: balão desativado ou indisponível -> notificação do Windows + badge temporário.
   const iconUrl = typeof capiIconeAtual === 'function'
