@@ -38,6 +38,9 @@
       "128": "icons/capi-icon-default-128.png"
     }
   },
+  "omnibox": {
+    "keyword": "capi"
+  },
   "commands": {
     "open-assistant": {
       "suggested_key": {

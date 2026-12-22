@@ -2554,7 +2554,7 @@
       });
     });
     document.addEventListener('copycom:change', () => syncCopycomIfPresent());
-    setInterval(syncCopycomIfPresent, 2500);
+    setInterval(() => { if (!document.hidden) syncCopycomIfPresent(); }, 2500);
   }
 
   chrome.storage.local.get('capi_theme', (r) => {

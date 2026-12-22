@@ -754,3 +754,28 @@ if (typeof window !== 'undefined') {
   window.CapiFAQ = CapiFAQ;
   window.CapiUpdate = CapiUpdate;
 }
+
+/* Comparação de fontes do Teams: usada pelo background e pelo teams-news.js */
+function capiNorm(v) {
+  return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function capiTeamsTokens(rawUrl) {
+  const tokens = new Set();
+  if (!rawUrl) return tokens;
+  let url = String(rawUrl);
+  try { url = decodeURIComponent(url); } catch (_) {}
+  const thread = url.match(/19:[^/?&#\s]+@thread\.[a-z0-9._-]+/i);
+  if (thread) tokens.add(thread[0].toLowerCase());
+  try {
+    const grupo = new URL(url).searchParams.get('groupId');
+    if (grupo) tokens.add(grupo.toLowerCase());
+  } catch (_) {}
+  return tokens;
+}
+
+function capiTokensDaFonte(src) {
+  const tokens = capiTeamsTokens(src.url);
+  for (const k of [src.threadId, src.groupId]) if (k) tokens.add(String(k).toLowerCase());
+  return tokens;
+}

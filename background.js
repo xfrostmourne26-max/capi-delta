@@ -79,35 +79,6 @@ async function smartUpdate() {
 /* Fontes Importantes do Teams (filtro estrito)                       */
 /* ------------------------------------------------------------------ */
 
-function normalizeStr(v) {
-  return String(v || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function extractTeamsTokens(rawUrl) {
-  const tokens = new Set();
-  if (!rawUrl) return tokens;
-  let decoded = String(rawUrl);
-  try {
-    decoded = decodeURIComponent(decoded);
-  } catch (_) {}
-
-  const threadMatch = decoded.match(/19:[^/?&#\s]+@thread\.[a-z0-9._-]+/i);
-  if (threadMatch) tokens.add(threadMatch[0].toLowerCase());
-
-  try {
-    const u = new URL(decoded);
-    const groupId = u.searchParams.get('groupId');
-    if (groupId) tokens.add(groupId.toLowerCase());
-  } catch (_) {}
-
-  return tokens;
-}
-
 async function ensureDefaultImportantSource() {
   const def = CAPI_CONFIG.TEAMS_NEWS.DEFAULT_SOURCE;
   const { [IMPORTANT_SOURCES_KEY]: existing = [] } = await chrome.storage.local.get(IMPORTANT_SOURCES_KEY);
@@ -130,20 +101,18 @@ function findMatchingImportantSource(item, sources) {
     if (byId) return byId;
   }
 
-  const itemTokens = extractTeamsTokens(item.channelUrl);
-  const normHeader = normalizeStr(item.channelTitle);
-  const normAuthor = normalizeStr(item.author);
+  const itemTokens = capiTeamsTokens(item.channelUrl);
+  const normHeader = capiNorm(item.channelTitle);
+  const normAuthor = capiNorm(item.author);
 
   for (const src of active) {
-    const srcTokens = extractTeamsTokens(src.url);
-    if (src.threadId) srcTokens.add(String(src.threadId).toLowerCase());
-    if (src.groupId) srcTokens.add(String(src.groupId).toLowerCase());
+    const srcTokens = capiTokensDaFonte(src);
 
     for (const tok of srcTokens) {
       if (itemTokens.has(tok)) return src;
     }
 
-    const normLabel = normalizeStr(src.matchText || src.label);
+    const normLabel = capiNorm(src.matchText || src.label);
     if (!normLabel) continue;
 
     if (src.type === 'contact' || src.type === 'member') {
@@ -162,7 +131,10 @@ async function syncImportantBadge() {
   const sources = await ensureDefaultImportantSource();
   const activeIds = new Set(sources.filter((s) => s.important !== false).map((s) => s.id));
   const { capi_inbox = [] } = await chrome.storage.local.get('capi_inbox');
-  const unread = capi_inbox.filter((n) => !n.read && activeIds.has(n.sourceId)).length;
+  const naoLidas = capi_inbox.filter((n) => !n.read && activeIds.has(n.sourceId));
+  const { capi_teams_unread = [] } = await chrome.storage.local.get('capi_teams_unread');
+  const jaContadas = new Set(naoLidas.map((n) => n.sourceId));
+  const unread = naoLidas.length + capi_teams_unread.filter((p) => activeIds.has(p.sourceId) && !jaContadas.has(p.sourceId)).length;
   chrome.action.setBadgeBackgroundColor({ color: '#2563eb' });
   chrome.action.setBadgeText({ text: unread > 0 ? String(unread) : '' });
 }
@@ -926,13 +898,33 @@ async function handleTeamsNews(item) {
   await chrome.storage.local.set({ capi_inbox: next });
   await syncImportantBadge();
 
-  await chrome.notifications.create(`teams:${encodeURIComponent(targetUrl)}:${item.id}`.slice(0, 200), {
+  await chrome.notifications.create(`teams:${encodeURIComponent(matched.id)}:${item.id}`.slice(0, 200), {
     type: 'basic',
     iconUrl: capiIconeAtual(128),
     title: `🦫 Importante (${matched.label})${entry.author ? ' — ' + entry.author : ''}`,
     message: entry.text || 'Nova mensagem importante no Teams.'
   });
   return { ok: true };
+}
+
+// Não lidas na lista do Teams: avisa ao abrir/voltar ao Teams e quando surge um grupo novo.
+async function handleTeamsUnread({ items = [], abriu }) {
+  const { capi_teams_unread: antes = [], capi_teams_aviso: ultimoAviso = 0 } =
+    await chrome.storage.local.get(['capi_teams_unread', 'capi_teams_aviso']);
+  await chrome.storage.local.set({ capi_teams_unread: items });
+  const conhecidas = new Set(antes.map((i) => i.sourceId));
+  const novas = items.some((i) => !conhecidas.has(i.sourceId));
+  // Trocar de aba toda hora não deve repetir o mesmo lembrete: intervalo mínimo de 2 minutos.
+  if (!items.length || (!novas && !(abriu && Date.now() - ultimoAviso > 120000))) return { ok: true };
+
+  const texto = 'Você tem alinhamentos para ver ' + items
+    .map((i) => (i.padrao ? `no grupo ${i.nome}` : `no grupo importante “${i.nome}”`))
+    .join(' e ') + '.';
+  await chrome.storage.local.set({ capi_teams_aviso: Date.now() });
+  const id = `teams:${encodeURIComponent(items[0].sourceId)}:pendentes`;
+  await chrome.notifications.clear(id);
+  await chrome.notifications.create(id, { type: 'basic', iconUrl: capiIconeAtual(128), title: '🦫 Alinhamentos pendentes', message: texto });
+  return { ok: true, texto };
 }
 
 async function ensureTeamsNewsTab() {
@@ -1004,15 +996,12 @@ chrome.alarms.onAlarm.addListener((a) => {
 
 chrome.notifications.onClicked.addListener((id) => {
   if (id.startsWith('teams:')) {
-    const parts = id.split(':');
-    let targetUrl = CAPI_CONFIG.TEAMS_NEWS.URL;
-    if (parts.length >= 3) {
-      try {
-        const decoded = decodeURIComponent(parts[1]);
-        if (isAllowedUrl(decoded)) targetUrl = decoded;
-      } catch (_) {}
-    }
-    ACTIONS.open_site({ url: targetUrl });
+    // O id guarda só a fonte: a URL inteira passava do limite de 200 caracteres e chegava cortada.
+    const fonte = decodeURIComponent(id.split(':')[1]);
+    ensureDefaultImportantSource().then((lista) => {
+      const url = lista.find((f) => f.id === fonte)?.url;
+      ACTIONS.open_site({ url: url && isAllowedUrl(url) ? url : CAPI_CONFIG.TEAMS_NEWS.URL });
+    });
     return;
   }
   if (id.startsWith('capi-update:')) {
@@ -1025,7 +1014,7 @@ chrome.alarms.onAlarm.addListener((a) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes[IMPORTANT_SOURCES_KEY] || changes.capi_inbox)) {
+  if (area === 'local' && (changes[IMPORTANT_SOURCES_KEY] || changes.capi_inbox || changes.capi_teams_unread)) {
     syncImportantBadge();
   }
 });
@@ -1140,6 +1129,21 @@ function abrirOuFecharChat(tab) {
 }
 
 // O 2º argumento do listener já é a aba ativa no momento do atalho — não precisa (nem deve) buscar de novo.
+// Barra de endereço: digite "capi", espaço e o nome da página.
+const ATALHOS_HUB = { copycom: '/copycom/', sana: '/sana/', suporte: '/suporte/', privacidade: '/privacidade/' };
+chrome.omnibox?.setDefaultSuggestion({ description: 'Abrir no COPHUB: copycom, sana, suporte ou privacidade' });
+chrome.omnibox?.onInputChanged.addListener((texto, sugerir) => {
+  const t = texto.trim().toLowerCase();
+  sugerir(Object.keys(ATALHOS_HUB).filter((n) => n.startsWith(t)).map((n) => ({ content: n, description: `Abrir ${n}` })));
+});
+chrome.omnibox?.onInputEntered.addListener((texto, destino) => {
+  const t = texto.trim().toLowerCase();
+  const nome = t && Object.keys(ATALHOS_HUB).find((n) => n.startsWith(t));
+  const url = 'https://cophub.vercel.app' + (ATALHOS_HUB[nome] || '/');
+  if (destino === 'currentTab') chrome.tabs.update({ url });
+  else chrome.tabs.create({ url, active: destino !== 'newBackgroundTab' });
+});
+
 chrome.commands.onCommand.addListener((cmd, tab) => {
   if (cmd === 'open-assistant') abrirOuFecharChat(tab);
 });
@@ -1249,6 +1253,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const type = msg.mode === 'bind' ? 'OPEN_BIND_PANEL' : 'OPEN_QUICK_ACTION';
         sendResponse({ ok: await dispatchToTopFrame(tab.id, { type }) });
       });
+      return true;
+    case 'CAPI_TEAMS_UNREAD':
+      handleTeamsUnread(msg).then(sendResponse, () => sendResponse({ ok: false }));
       return true;
     case 'CAPI_TEAMS_NEWS':
       handleTeamsNews(msg.item || {}).then(sendResponse);

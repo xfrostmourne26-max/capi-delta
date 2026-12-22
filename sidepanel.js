@@ -400,6 +400,8 @@ async function showInbox() {
   const { capi_inbox = [] } = await chrome.storage.local.get('capi_inbox');
 
   const unread = capi_inbox.filter((n) => !n.read && activeMap.has(n.sourceId));
+  const { capi_teams_unread = [] } = await chrome.storage.local.get('capi_teams_unread');
+  capi_teams_unread.filter((p) => activeMap.has(p.sourceId)).forEach((p) => add(`📌 Há alinhamentos para ver em “${p.nome}”.`, 'bot'));
   if (!unread.length) return;
 
   add(`📣 Você tem ${unread.length} mensagem(ns) importante(s):`, 'bot');
