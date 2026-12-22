@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#1e3a5f"/>
+  <!-- delta -->
+  <path d="M64 10 L118 108 L10 108 Z" fill="none" stroke="#3b82f6" stroke-width="3" opacity=".45"/>
+  <!-- ears -->
+  <ellipse cx="38" cy="38" rx="9" ry="10" fill="#8a5a33"/>
+  <ellipse cx="38" cy="39" rx="4.5" ry="5.5" fill="#d9a077"/>
+  <ellipse cx="90" cy="38" rx="9" ry="10" fill="#8a5a33"/>
+  <ellipse cx="90" cy="39" rx="4.5" ry="5.5" fill="#d9a077"/>
+  <!-- head -->
+  <path d="M28 70 C28 44 44 34 64 34 C84 34 100 44 100 70 C100 96 86 108 64 108 C42 108 28 96 28 70 Z" fill="#b97a47"/>
+  <!-- snout -->
+  <path d="M40 78 C40 66 50 62 64 62 C78 62 88 66 88 78 C88 94 78 102 64 102 C50 102 40 94 40 78 Z" fill="#d9a077"/>
+  <!-- nose -->
+  <ellipse cx="64" cy="70" rx="12" ry="7" fill="#4a2c17"/>
+  <ellipse cx="60" cy="68" rx="3" ry="1.8" fill="#7a5233"/>
+  <!-- mouth -->
+  <path d="M56 86 Q64 92 72 86" fill="none" stroke="#4a2c17" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- eyes -->
+  <circle cx="46" cy="55" r="5" fill="#2a1608"/><circle cx="82" cy="55" r="5" fill="#2a1608"/>
+  <circle cx="47.5" cy="53.5" r="1.7" fill="#fff"/><circle cx="83.5" cy="53.5" r="1.7" fill="#fff"/>
+  <!-- blush -->
+  <circle cx="40" cy="70" r="4.5" fill="#f4a3a3" opacity=".55"/><circle cx="88" cy="70" r="4.5" fill="#f4a3a3" opacity=".55"/>
+</svg>
