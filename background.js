@@ -1036,7 +1036,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 async function alternarBolinha() {
   const { capi_prefs } = await chrome.storage.local.get('capi_prefs');
-  const atual = capi_prefs?.bolinha || 'nunca';
+  const atual = capi_prefs?.bolinha || 'sempre';
   await chrome.storage.local.set({ capi_prefs: { ...capi_prefs, bolinha: atual === 'nunca' ? 'sempre' : 'nunca' } });
 }
 async function abrirPainelVinculosNaAba() {
@@ -1069,8 +1069,8 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
 
   if (details.reason === 'install') {
-    // Instalação nova: bolinha DESLIGADA (liga em Preferências); o chat abre uma vez para apresentar o Capi.
-    await chrome.storage.local.set({ capi_prefs: { bolinha: 'nunca', baloes: true } });
+    // Instalação nova: bolinha VISÍVEL (desliga em Preferências); o chat abre uma vez para apresentar o Capi.
+    await chrome.storage.local.set({ capi_prefs: { bolinha: 'sempre', baloes: true } });
     try {
       const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
       if (win?.id) await chrome.sidePanel.open({ windowId: win.id });

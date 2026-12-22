@@ -10,8 +10,8 @@
 // - Clique único: abre um mini-chat ao lado da bolinha (sem precisar abrir o
 //   painel lateral) — rápido, para uma pergunta ou pedido só.
 // - Duplo clique: abre o painel lateral (o chat completo).
-// - Oculta por padrão numa instalação nova; o usuário ativa em Preferências,
-//   no painel lateral.
+// - Visível por padrão; o usuário oculta em Preferências, no painel lateral.
+// - Arraste, carinho (passe o mouse de um lado ao outro) e botão direito: menu.
 // ============================================================================
 // Atalho do chat (padrão Alt+Shift+Q) em QUALQUER site, inclusive os que "engolem" teclas (Microsoft Teams):
 // escuta na janela, na fase de captura (antes dos atalhos da própria página) e em todos os frames.
@@ -51,7 +51,35 @@
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
     button.bola{all:initial;cursor:pointer;position:fixed;left:14px;bottom:14px;z-index:2147483646}
-    img{width:${TAM}px;height:${TAM}px;border-radius:50%;object-fit:contain;background:#fff;box-shadow:0 4px 14px #0006;display:block;pointer-events:none;-webkit-user-drag:none;user-select:none}
+    img{width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(0 4px 5px #0007);pointer-events:none;-webkit-user-drag:none;user-select:none}
+    button.bola{width:${TAM}px;height:${TAM}px}
+    button.bola:focus-visible{outline:2px solid #e0a93b;outline-offset:2px;border-radius:12px}
+    .vira,.corpo{display:block;width:100%;height:100%;position:relative;transform-origin:50% 100%}
+    .vira.virada{transform:scaleX(-1)}
+    .corpo{animation:respira 3.4s ease-in-out infinite;transition:rotate .15s}
+    .bola:hover .corpo{rotate:-5deg}
+    .olho{position:absolute;width:8%;height:8%;top:38%;border-radius:50%;background:#c28a55;border-bottom:2px solid #3b2314;transform:scaleY(0)}
+    .padrao .olho{animation:pisca 5s infinite}
+    .fala .corpo{animation:fala .42s ease-in-out infinite}
+    .pensa .corpo{animation:pensa 1.1s ease-in-out infinite}
+    .arrasta .corpo{animation:none;scale:.94 1.08;transform-origin:50% 10%}
+    .cai .corpo{animation:cai .5s ease-out}
+    .feliz .corpo{animation:feliz .6s ease 2}
+    .dorme .corpo{animation:respira 6s ease-in-out infinite;rotate:8deg}
+    .padrao.dorme .olho{animation:none;transform:none}
+    .efeito{position:fixed;z-index:2147483647;pointer-events:none;font:18px system-ui;animation:sobe 1.4s ease-out forwards}
+    #menu{position:fixed;z-index:2147483647;display:grid;min-width:170px;padding:5px;background:#fff;border:2px solid #3d5a80;border-radius:12px;box-shadow:0 8px 24px #0005}
+    #menu[hidden]{display:none}
+    #menu button{all:initial;cursor:pointer;padding:7px 10px;border-radius:7px;font:600 13px system-ui,sans-serif;color:#0f172a}
+    #menu button:hover,#menu button:focus-visible{background:#e8eef7}
+    @keyframes respira{50%{transform:scale(1.02,1.045)}}
+    @keyframes pisca{0%,93%,100%{transform:scaleY(0)}95%,97%{transform:scaleY(1)}}
+    @keyframes fala{50%{transform:translateY(-5px) rotate(3deg)}}
+    @keyframes pensa{25%{transform:rotate(-6deg)}75%{transform:rotate(6deg)}}
+    @keyframes cai{30%{transform:scale(1.2,.8)}60%{transform:scale(.92,1.1)}}
+    @keyframes feliz{40%{transform:translateY(-14px) scale(.95,1.08)}70%{transform:scale(1.1,.9)}}
+    @keyframes sobe{to{transform:translateY(-55px);opacity:0}}
+    @media (prefers-reduced-motion:reduce){.corpo,.olho,.efeito{animation:none!important}}
     #b{position:fixed;left:14px;bottom:${TAM + 24}px;z-index:2147483646;max-width:240px;background:#fff;color:#0f172a;border:2px solid #3d5a80;border-radius:14px 14px 14px 2px;padding:10px 12px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 6px 20px #0004;cursor:pointer}
     #b[hidden]{display:none}
     #mini{position:fixed;left:14px;bottom:${TAM + 24}px;z-index:2147483647;width:260px;max-width:calc(100vw - 28px);background:#fff;color:#0f172a;border:2px solid #3d5a80;border-radius:14px 14px 14px 2px;box-shadow:0 10px 30px #0006;font:13px/1.4 system-ui,sans-serif;overflow:hidden}
@@ -73,7 +101,8 @@
     </form>
     <div id="mini-dica">Duplo clique na Capi abre o chat completo</div>
   </div>
-  <button class="bola" title="Capi Flutuante" aria-label="Capi Flutuante"><img alt=""></button>`;
+  <button class="bola" title="Capi Flutuante" aria-label="Capi Flutuante"><span class="vira"><span class="corpo"><img alt=""><i class="olho" style="left:29%"></i><i class="olho" style="left:52%"></i></span></span></button>
+  <div id="menu" role="menu" hidden></div>`;
 
   const balao = root.getElementById('b');
   const img = root.querySelector('img');
@@ -106,15 +135,19 @@
   }
   balao.textContent = t;
   balao.hidden = false;
+  acordar();
+  estado('fala', 3500);
   clearTimeout(timer);
   timer = setTimeout(() => { balao.hidden = true; }, 12000);
 };
 
   let sistemasHosts = []; // hosts de SADE/SISCOP que o Capi já aprendeu (capi_sistemas)
 
-  // 'sempre' | 'policia' (só nos sites do CopHub/Copycom/SANA, SADE e SISCOP) | 'nunca' (padrão).
+  // 'sempre' (padrão) | 'policia' (CopHub/Copycom/SANA, SADE e SISCOP) | 'nunca'.
+  let escondida = false; // "Esconder nesta aba": vale até recarregar
   function bolinhaPermitida(prefs) {
-    const modo = prefs?.bolinha || 'nunca'; // instalação nova = invisível até o usuário ativar
+    if (escondida) return false;
+    const modo = prefs?.bolinha || 'sempre'; // visível até o usuário ocultar
     if (modo === 'nunca') return false;
     if (modo === 'sempre') return true;
     if (falaDoSite()) return true; // sites que têm fala da Capi (agar.io, tiktok, reddit...) também mostram a bolinha
@@ -136,6 +169,10 @@
     const debaixo = `${innerHeight - y + 8}px`;
     Object.assign(balao.style, { left: ladoEsq, bottom: debaixo });
     Object.assign(mini.style, { left: ladoEsq, bottom: debaixo });
+    // Perto do topo, balão e mini-chat abrem para baixo; na metade esquerda, ela se vira para o centro.
+    if (y < 240) for (const el of [balao, mini]) Object.assign(el.style, { bottom: 'auto', top: `${y + TAM + 8}px` });
+    else balao.style.top = mini.style.top = 'auto';
+    vira.classList.toggle('virada', x < innerWidth / 2);
   };
   bola.style.touchAction = 'none';
   bola.onpointerdown = (e) => {
@@ -146,9 +183,86 @@
   };
   bola.onpointermove = (e) => {
     if (!arrasto || Math.hypot(e.clientX - arrasto.x, e.clientY - arrasto.y) < 5) return;
+    if (!moveu) { estado('arrasta'); menu.hidden = true; }
     moveu = true;
+    corpo.style.rotate = `${Math.max(-28, Math.min(28, -e.movementX * 2))}deg`; // balança com o puxão
     posicionar(e.clientX - arrasto.dx, e.clientY - arrasto.dy);
   };
+
+  // ---- Humor e interações ----------------------------------------------------
+  const corpo = root.querySelector('.corpo');
+  const vira = root.querySelector('.vira');
+  const menu = root.getElementById('menu');
+  const ESTADOS = ['fala', 'pensa', 'arrasta', 'cai', 'feliz', 'dorme'];
+  let timerEstado, timerSono, carinho = 0, ultimoLado = 0;
+  function estado(nome, ms) {
+    clearTimeout(timerEstado);
+    bola.classList.remove(...ESTADOS);
+    if (nome) bola.classList.add(nome);
+    if (ms) timerEstado = setTimeout(() => bola.classList.remove(nome), ms);
+  }
+  function soltar() { corpo.style.rotate = ''; bola.classList.remove('arrasta'); }
+  function acordar() {
+    clearTimeout(timerSono);
+    if (bola.classList.contains('dorme')) estado('');
+    timerSono = setTimeout(() => { estado('dorme'); efeito('💤'); }, 120000);
+  }
+  function efeito(emoji) {
+    const r = bola.getBoundingClientRect();
+    if (!r.width) return;
+    const e = document.createElement('span');
+    e.className = 'efeito';
+    e.textContent = emoji;
+    Object.assign(e.style, { left: `${r.left + Math.random() * (TAM - 20)}px`, top: `${r.top}px` });
+    root.append(e);
+    setTimeout(() => e.remove(), 1400);
+  }
+  function mimo(emoji, frase) {
+    acordar();
+    estado('feliz', 1200);
+    [0, 180, 360].forEach((t) => setTimeout(() => efeito(emoji), t));
+    if (frase) { balao.textContent = frase; balao.hidden = false; clearTimeout(timer); timer = setTimeout(() => { balao.hidden = true; }, 4000); }
+  }
+  bola.addEventListener('pointerenter', acordar);
+  bola.addEventListener('pointerleave', () => { carinho = 0; });
+  bola.addEventListener('pointermove', (e) => { // carinho: vai e vem sobre ela
+    if (arrasto || Math.abs(e.movementX) < 2) return;
+    const lado = Math.sign(e.movementX);
+    if (lado !== ultimoLado) { ultimoLado = lado; if (++carinho >= 6) { carinho = 0; mimo('❤️'); } }
+  });
+  const OPCOES = [
+    ['💬 Perguntar rápido', () => abrirMini()],
+    ['🗂️ Abrir chat completo', () => abrirChatCompleto()],
+    ['🌿 Dar capim', () => mimo('🌿', 'Nhac! Capim fresquinho. Obrigada! 🦫')],
+    ['❤️ Fazer carinho', () => mimo('❤️', 'Assim eu até atendo o 190 sorrindo.')],
+    ['☕ Me lembrar da pausa em 50 min', () => { mimo('⏰', 'Combinado! Aviso se esta aba continuar aberta.'); setTimeout(() => {
+      const texto = 'Hora da pausa: levanta, alonga e toma uma água 💧';
+      if (souAAbaEscolhida) falar(texto); else chrome.runtime.sendMessage({ type: 'CAPI_FALAR', texto });
+    }, 3000000); }],
+    ['🙈 Esconder nesta aba', () => { escondida = true; atualizarVisibilidade(); }]
+  ];
+  for (const [rotulo, fn] of OPCOES) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.role = 'menuitem'; b.textContent = rotulo;
+    b.onclick = () => { menu.hidden = true; fn(); };
+    menu.append(b);
+  }
+  bola.oncontextmenu = (e) => {
+    e.preventDefault();
+    acordar();
+    mini.hidden = balao.hidden = true;
+    menu.hidden = false;
+    const r = bola.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${r.top > menu.offsetHeight + 8 ? r.top - menu.offsetHeight - 6 : r.bottom + 6}px`;
+  };
+  document.addEventListener('pointerdown', (e) => { if (!e.composedPath().includes(host)) menu.hidden = true; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { menu.hidden = true; fecharMini(); } });
+  function trocarIcone(val) {
+    img.src = resolverIcone(val);
+    bola.classList.toggle('padrao', !val || /icons\/capi-/.test(val)); // piscar só nos desenhos da própria Capi
+  }
+  acordar();
 
   // Clique único x duplo clique: o Chrome não distingue isso sozinho pra nós aqui —
   // esperamos uma janela curta pra ver se chega um segundo clique.
@@ -157,6 +271,8 @@
 
   bola.onpointerup = () => {
     arrasto = null;
+    soltar();
+    if (moveu) estado('cai', 500);
     const r = bola.getBoundingClientRect();
     if (moveu) chrome.storage.local.set({ capi_pos: { x: r.left, y: r.top } });
   };
@@ -190,7 +306,7 @@
     if (e.detail >= 2) { abrirChatCompleto(); return; } // duplo clique: chat completo
     timerClique = setTimeout(abrirMini, JANELA_DUPLO_CLIQUE); // clique único: mini-chat
   };
-  bola.onpointercancel = () => { arrasto = null; };
+  bola.onpointercancel = () => { arrasto = null; soltar(); };
   bola.ondragstart = (e) => e.preventDefault();
 
   function abrirMini() {
@@ -202,7 +318,7 @@
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg?.type === 'CLOSE_FLOATING') { fecharMini(); balao.hidden = true; }
   });
-  bola.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') abrirMini(); };
+  bola.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrirMini(); } };
   document.addEventListener('pointerdown', (e) => {
     if (!mini.hidden && e.composedPath && !e.composedPath().includes(bola) && !e.composedPath().includes(mini)) fecharMini();
   });
@@ -216,9 +332,11 @@
     miniInput.value = '';
     miniInput.disabled = true;
     miniResp.textContent = '🦫 …';
+    estado('pensa');
     chrome.runtime.sendMessage({ type: 'CAPI_CHAT_MESSAGE', text: texto }, (res) => {
       miniInput.disabled = false;
       miniInput.focus();
+      estado(res?.ok ? 'fala' : '', 2500);
       if (!res || !res.ok) { miniResp.textContent = `Não consegui responder (${res?.error || 'erro'}). Abra o chat completo (duplo clique).`; return; }
       miniResp.textContent = res.reply || '…';
       (res.actions || []).forEach((a) => {
@@ -270,7 +388,7 @@
     sistemasHosts = Object.keys(d.capi_sistemas || {});
     falasAtual = d.capi_falas || null;
     prefsAtual = d.capi_prefs || {};
-    img.src = resolverIcone(d.capi_icon);
+    trocarIcone(d.capi_icon);
     document.documentElement.appendChild(host);
     atualizarVisibilidade(); // provisório — a resposta do background (abaixo) decide de vez
     if (d.capi_new_version) falar(FALAS.update(d.capi_new_version));
@@ -281,7 +399,7 @@
   chrome.storage.onChanged.addListener((c) => {
     if (c.capi_prefs) { prefsAtual = c.capi_prefs.newValue || {}; atualizarVisibilidade(); }
     if (c.capi_falas) { falasAtual = c.capi_falas.newValue || null; atualizarVisibilidade(); tentarFalarDoSite(); }
-    if (c.capi_icon) img.src = resolverIcone(c.capi_icon.newValue);
+    if (c.capi_icon) trocarIcone(c.capi_icon.newValue);
     if (c.capi_pos?.newValue && !arrasto) posicionar(c.capi_pos.newValue.x, c.capi_pos.newValue.y);
     if (document.visibilityState !== 'visible') return;
     if (c.capi_inbox && (c.capi_inbox.newValue?.length || 0) && c.capi_inbox.newValue[0].id !== c.capi_inbox.oldValue?.[0]?.id) naoLidas(c.capi_inbox.newValue);
