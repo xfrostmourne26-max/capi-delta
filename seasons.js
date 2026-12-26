@@ -9,23 +9,28 @@ function capiPascoa(y) {
   return new Date(y, Math.floor(n / 31) - 1, (n % 31) + 1);
 }
 
+// Regra: o ícone festivo vale só na véspera, no(s) dia(s) do feriado e no dia seguinte.
 function capiTema(hoje = new Date()) {
   const y = hoje.getFullYear();
-  const md = (hoje.getMonth() + 1) * 100 + hoje.getDate();
-  const dias = Math.round((new Date(y, hoje.getMonth(), hoje.getDate()) - capiPascoa(y)) / 864e5);
+  const dia = Date.UTC(y, hoje.getMonth(), hoje.getDate()) / 864e5;
+  const data = (ano, mes, d) => Date.UTC(ano, mes - 1, d) / 864e5;
+  const pascoa = capiPascoa(y);
+  const p = data(y, pascoa.getMonth() + 1, pascoa.getDate());
+  const perto = (inicio, fim = inicio) => dia >= inicio - 1 && dia <= fim + 1;
+  const tema = (icone, emoji = '') => ({ icone, emoji });
 
-  if (md >= 1227 || md <= 102) return { icone: 'capi-virada', emoji: '' };      // Ano Novo
-  if (md >= 1201 && md <= 1226) return { icone: 'capi-natal', emoji: '' };      // Natal
-  if (dias >= -50 && dias <= -46) return { icone: 'capi-carnaval', emoji: '' }; // Carnaval
-  if (dias >= -7 && dias <= 0) return { icone: 'capi-pascoa', emoji: '' };      // Páscoa
-  if (md >= 601 && md <= 630) return { icone: 'capi-junina', emoji: '' };       // Festa Junina
-  if (md === 1031) return { icone: 'capi-halloween', emoji: '' };               // Halloween
+  if (perto(data(y, 1, 1)) || perto(data(y + 1, 1, 1))) return tema('capi-virada');
+  if (perto(data(y, 12, 25))) return tema('capi-natal');
+  if (perto(p - 50, p - 47)) return tema('capi-carnaval'); // sábado a terça de Carnaval
+  if (perto(p)) return tema('capi-pascoa');
+  if (perto(data(y, 6, 24))) return tema('capi-junina'); // São João
+  if (perto(data(y, 10, 31))) return tema('capi-halloween');
+  if (perto(data(y, 9, 7))) return tema(CAPI_ICONE_PADRAO, '🇧🇷');
 
-  if (md >= 905 && md <= 907) return { icone: CAPI_ICONE_PADRAO, emoji: '🇧🇷' };
-  if (md >= 1001 && md <= 1030) return { icone: CAPI_ICONE_PADRAO, emoji: '🎀' };
-  if (md >= 1101 && md <= 1130) return { icone: CAPI_ICONE_PADRAO, emoji: '💙' };
-
-  return { icone: CAPI_ICONE_PADRAO, emoji: '' };
+  // Campanhas do mês inteiro (não são feriados).
+  if (hoje.getMonth() === 9) return tema(CAPI_ICONE_PADRAO, '🎀');
+  if (hoje.getMonth() === 10) return tema(CAPI_ICONE_PADRAO, '💙');
+  return tema(CAPI_ICONE_PADRAO);
 }
 
 function capiIconeArquivo(nome, tamanho) {
@@ -60,9 +65,9 @@ async function carregarBitmapComFallback(icone, tamanhoPreferido = 32) {
   throw new Error(`Nenhum ícone encontrado para ${icone}`);
 }
 
-async function capiAtualizarIcone(hoje = new Date(), zoom = 1.2) {
+async function capiAtualizarIcone(hoje = new Date(), zoom = 1) {
   const { icone, emoji } = capiTema(hoje);
-  const { bmp } = await carregarBitmapComFallback(icone, 32);
+  const { bmp } = await carregarBitmapComFallback(icone, emoji ? 128 : 32);
 
   // Usa 32x32 direto na barra (ou 128x128 quando houver emoji de data extra)
   const size = emoji ? 128 : 32;

@@ -64,6 +64,7 @@
       "js": [
         "core.js",
         "content.js",
+        "radial.js",
         "floating.js"
       ],
       "run_at": "document_idle",
