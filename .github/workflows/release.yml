@@ -20,7 +20,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Instalar dependências e gerar build
         run: |
@@ -29,7 +28,7 @@ jobs:
 
       - name: Gerar ZIP com manifest.json na raiz
         run: |
-          # Troque "dist" se sua extensão gera o build em outra pasta (ex.: "build")
+          # Troque "dist" se o seu manifest.json estiver em outra pasta (ou use "." se estiver na raiz)
           (cd dist && zip -qr "$GITHUB_WORKSPACE/extension.zip" .)
           unzip -l extension.zip | head -n 20
 
