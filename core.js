@@ -145,6 +145,8 @@ function capiMatchBase(rawText) {
   if (/ (gera|gerar|cria|criar|cola|colar|escreve|abre|abrir|copia|posta) /.test(t)) return null;
   if (palavras > 5 && !(palavras <= 14 && / (numero|ramal|transfiro|transferir|qual|quais|tem|como|onde) /.test(t))) return null;
   let achados = capiBase.filter((i) => (i.palavras || []).some((p) => t.includes(` ${capiNormBase(p)} `)));
+  // Assunto específico (ex.: gravação do 190) vence os ramais que casariam só por citar "190" ou "PM".
+  if (achados.some((i) => i.exclusivo)) achados = achados.filter((i) => i.exclusivo);
   if (!achados.length && / (numeros|ramais) /.test(t)) achados = capiBase.filter((i) => i.numero);
   return achados.length ? { answer: achados.map(capiLinha).join('\n') } : null;
 }

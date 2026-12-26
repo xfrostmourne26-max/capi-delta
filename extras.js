@@ -1,4 +1,4 @@
-// Capi 2.0.0: prioridade ao balão interativo, fallback Windows, pausas NR-17 e layout.
+// Capi 2.0.1: prioridade ao balão interativo, fallback Windows, pausas NR-17 e layout.
 const PAUSAS_URL = 'https://analyst-relief-app.lovable.app/publico';
 const PREFS_LAYOUT = ['capi_prefs', 'capi_theme', 'capi_colar_modo', 'capi_quickbar_ui', 'capi_quickbar_dir', 'capi_sistema_pref', 'c2s_separator'];
 const COOLDOWN_FALA_MS = 4 * 3600e3;

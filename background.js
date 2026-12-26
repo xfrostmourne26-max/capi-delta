@@ -117,7 +117,7 @@ async function ensureContentScriptReady(tabId) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!abaScriptavel(tab)) return false;
 
-  const files = ['core.js', 'content.js', 'floating.js']; // floating.js = bolinha + atalho do chat
+  const files = ['core.js', 'content.js', 'radial.js', 'floating.js']; // floating.js = bolinha + atalho do chat
   try {
     await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
   } catch (_) {
@@ -1245,4 +1245,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
       return true;
   }
 });
-importScripts('extras.js', 'alertas.js');
+importScripts('extras.js', 'alertas.js', 'lembretes.js');
+
+// Reavalia o ícone sempre que o service worker acorda, para não ficar com tema vencido.
+capiAtualizarIcone().catch(() => {});

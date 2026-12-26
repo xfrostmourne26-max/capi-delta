@@ -101,7 +101,7 @@
     <div id="mini-dica">Duplo clique na Capi abre o chat completo</div>
   </div>
   <button class="bola" title="Capi Flutuante" aria-label="Capi Flutuante"><span class="vira"><span class="corpo"><img alt=""><i class="olho" style="left:29%"></i><i class="olho" style="left:52%"></i></span></span></button>
-  <div id="menu" role="menu" hidden></div>`;
+  `;
 
   const balao = root.getElementById('b');
   const img = root.querySelector('img');
@@ -150,6 +150,20 @@
     estado('fala', 3500);
     clearTimeout(timer);
     if (alvo !== balao) return;
+    const barra = document.createElement('div');
+    barra.style.cssText = 'display:flex;gap:6px;justify-content:flex-end;margin-top:6px';
+    const botao = (rotulo, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = rotulo;
+      b.style.cssText = 'cursor:pointer;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#3d5a80;font:600 11px system-ui;padding:3px 8px';
+      b.onclick = (e) => { e.stopPropagation(); balao.hidden = true; fn?.(); };
+      barra.append(b);
+    };
+    botao('⏰ Lembrar em 10 min', () => lembrar(String(texto).slice(0, 200), 10));
+    botao('✕');
+    balao.append(barra);
+    balao.onmouseenter = () => clearTimeout(timer);
+    balao.onmouseleave = () => { if (!persistente) timer = setTimeout(() => { balao.hidden = true; }, 4000); };
     balao.hidden = false;
     if (!persistente) timer = setTimeout(() => { balao.hidden = true; }, duracaoMs);
   }
@@ -218,7 +232,7 @@
   // ---- Humor e interações ----------------------------------------------------
   const corpo = root.querySelector('.corpo');
   const vira = root.querySelector('.vira');
-  const menu = root.getElementById('menu');
+  const menu = globalThis.capiRadial(root, root.querySelector('button.bola'));
   const ESTADOS = ['fala', 'pensa', 'arrasta', 'cai', 'feliz', 'dorme'];
   let timerEstado, timerSono, carinho = 0, ultimoLado = 0;
   function estado(nome, ms) {
@@ -256,31 +270,67 @@
     const lado = Math.sign(e.movementX);
     if (lado !== ultimoLado) { ultimoLado = lado; if (++carinho >= 6) { carinho = 0; mimo('❤️'); } }
   });
-  const OPCOES = [
-    ['💬 Perguntar rápido', () => abrirMini()],
-    ['🗂️ Abrir chat completo', () => abrirChatCompleto()],
-    ['🌿 Dar capim', () => mimo('🌿', 'Nhac! Capim fresquinho. Obrigada! 🦫')],
-    ['❤️ Fazer carinho', () => mimo('❤️', 'Assim eu até atendo o 190 sorrindo.')],
-    ['☕ Me lembrar da pausa em 50 min', () => { mimo('⏰', 'Combinado! Aviso se esta aba continuar aberta.'); setTimeout(() => {
-      const texto = 'Hora da pausa: levanta, alonga e toma uma água 💧';
-      if (souAAbaEscolhida) falar(texto); else chrome.runtime.sendMessage({ type: 'CAPI_FALAR', texto });
-    }, 3000000); }],
-    ['🙈 Esconder nesta aba', () => { escondida = true; atualizarVisibilidade(); }]
+  const acao = (name, args = {}) => {
+    mostrarBalao('Um instante… 🦫', { persistente: true });
+    chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name, args }, (r) => {
+      const erro = chrome.runtime.lastError?.message || (!r?.ok && (r?.error || 'Não consegui fazer isso.'));
+      mostrarBalao(erro || r.note || 'Feito! ✅', { duracaoMs: 20000 });
+    });
+  };
+  const lembrar = (texto, min, confirmacao) => chrome.runtime.sendMessage({ type: 'CAPI_LEMBRETE_CRIAR', texto, min }, (r) =>
+    mostrarBalao(r?.ok ? (confirmacao || `Combinado! Em ${min} min eu aviso: ${texto} ⏰`) : (r?.error || 'Não consegui criar o lembrete.'), { duracaoMs: 6000 }));
+  const lembretePersonalizado = () => menu.formulario('Me avise sobre…', [
+    { n: 'texto', placeholder: 'ex.: retornar a ligação' },
+    { n: 'n', type: 'number', placeholder: 'daqui quanto?', value: '10' },
+    { n: 'un', opcoes: [['1', 'minutos'], ['60', 'horas']] }
+  ], (v) => lembrar(v.texto, Number(v.n) * Number(v.un)));
+  const meusLembretes = () => chrome.runtime.sendMessage({ type: 'CAPI_LEMBRETE_LISTAR' }, (r) => {
+    const itens = Object.entries(r?.lista || {}).sort((a, b) => a[1].quando - b[1].quando).slice(0, 6);
+    if (!itens.length) return mostrarBalao('Nenhum lembrete marcado. 🌿', { duracaoMs: 5000 });
+    menu.abrir(itens.map(([id, l]) => ({
+      r: `🗑️ ${new Date(l.quando).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ${l.texto.slice(0, 22)}`,
+      fn: () => chrome.runtime.sendMessage({ type: 'CAPI_LEMBRETE_APAGAR', id }, () => mostrarBalao('Lembrete apagado.', { duracaoMs: 4000 }))
+    })));
+  });
+  const opcoes = () => [
+    { r: '💬 Conversar', sub: [
+      { r: '⚡ Perguntar rápido', fn: () => abrirMini() },
+      { r: '🗂️ Chat completo', fn: () => abrirChatCompleto() },
+      { r: '🆘 Suporte no Teams', fn: () => acao('open_teams_chat', { tipo: 'suporte', confirmado: true }) }
+    ] },
+    { r: '⏰ Me avise', sub: [
+      { r: '✏️ Sobre algo…', fn: lembretePersonalizado },
+      { r: '🔔 Me chame em 10 min', fn: () => lembrar('Ei! Você pediu para eu te chamar. 🦫', 10, 'Combinado! Te chamo daqui 10 minutos. 🔔') },
+      { r: '📋 Meus lembretes', fn: meusLembretes }
+    ] },
+    { r: '🏠 CopHub', sub: [
+      { r: '🏠 Início', fn: () => acao('open_site', { site: 'hub' }) },
+      { r: '📝 Copycom', fn: () => acao('open_site', { site: 'copycom' }) },
+      { r: '🔎 Buscar no Copycom', fn: () => menu.formulario('Buscar no Copycom', [{ n: 'query', placeholder: 'termo' }], (v) => acao('search_copycom', v)) },
+      { r: '🎯 Abrir categoria', fn: () => menu.formulario('Categoria do Copycom', [{ n: 'categoria', placeholder: 'nome da categoria' }], (v) => acao('open_copycom', v)) },
+      { r: '📚 SANA', fn: () => acao('open_site', { site: 'sana' }) },
+      { r: '📌 Alinhamentos', fn: () => acao('list_alinhamentos', { limite: 5 }) }
+    ] },
+    { r: '🖥️ Sistemas', sub: [
+      { r: '🚓 SADE', fn: () => acao('open_site', { site: 'sade' }) },
+      { r: '📋 Colar no SADE', fn: () => acao('paste_to_sade') },
+      { r: '🗺️ SISCOP', fn: () => acao('open_site', { site: 'siscop' }) },
+      { r: '📞 PABX', fn: () => acao('open_site', { site: 'pabx' }) },
+      { r: '👥 Teams', fn: () => acao('open_site', { site: 'teams' }) },
+      { r: '🧘 Pausas', fn: () => acao('open_site', { site: 'pausas' }) }
+    ] },
+    { r: '🦫 Capi', sub: [
+      { r: '🌿 Dar capim', fn: () => mimo('🌿', 'Nhac! Capim fresquinho. Obrigada! 🦫') },
+      { r: '❤️ Carinho', fn: () => mimo('❤️', 'Assim eu até atendo o 190 sorrindo.') },
+      { r: '🔄 Atualização', fn: () => acao('check_update') },
+      { r: '🙈 Esconder aqui', fn: () => { escondida = true; atualizarVisibilidade(); } }
+    ] }
   ];
-  for (const [rotulo, fn] of OPCOES) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.role = 'menuitem'; b.textContent = rotulo;
-    b.onclick = () => { menu.hidden = true; fn(); };
-    menu.append(b);
-  }
   bola.oncontextmenu = (e) => {
     e.preventDefault();
     acordar();
     mini.hidden = balao.hidden = true;
-    menu.hidden = false;
-    const r = bola.getBoundingClientRect();
-    menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4))}px`;
-    menu.style.top = `${r.top > menu.offsetHeight + 8 ? r.top - menu.offsetHeight - 6 : r.bottom + 6}px`;
+    menu.abrir(opcoes());
   };
   document.addEventListener('pointerdown', (e) => { if (!e.composedPath().includes(host)) menu.hidden = true; });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { menu.hidden = true; fecharMini(); } });

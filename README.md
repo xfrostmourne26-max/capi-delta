@@ -2,7 +2,7 @@
 
 Assistente (chat + atalhos + colagem) que liga o **SADE**, o **SISCOP**, o **Copycom**, o **SANA** e o **Microsoft Teams**.
 
-## Novidades da v2.0.0
+## Novidades da v2.0.1
 
 - Distribuição pela **Chrome Web Store**, com atualização automática; a checagem pelo GitHub foi removida.
 
