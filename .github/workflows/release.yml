@@ -1,0 +1,82 @@
+name: CWS Deploy
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Gerar ZIP com manifest.json na raiz
+        run: |
+          # Se o manifest.json estiver em uma subpasta (ex.: src ou extension), troque "." por ela
+          (cd . && zip -qr "$GITHUB_WORKSPACE/extension.zip" . -x ".git/*" ".github/*")
+          unzip -l extension.zip | head -n 20
+
+      - name: Obter access_token temporário
+        id: auth
+        env:
+          CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: |
+          RESP=$(curl -sS -X POST https://oauth2.googleapis.com/token \
+            -d "client_id=$CLIENT_ID" \
+            -d "client_secret=$CLIENT_SECRET" \
+            -d "refresh_token=$REFRESH_TOKEN" \
+            -d "grant_type=refresh_token")
+          echo "Resposta OAuth: $RESP"
+          ACCESS_TOKEN=$(echo "$RESP" | jq -r '.access_token // empty')
+          test -n "$ACCESS_TOKEN"
+          echo "::add-mask::$ACCESS_TOKEN"
+          echo "token=$ACCESS_TOKEN" >> "$GITHUB_OUTPUT"
+
+      - name: Upload do ZIP na Chrome Web Store API v2
+        env:
+          TOKEN: ${{ steps.auth.outputs.token }}
+          PUB_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          EXT_ID: ${{ secrets.CWS_EXTENSION_ID }}
+        run: |
+          curl -i -sS -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/zip" \
+            --data-binary @extension.zip \
+            "https://chromewebstore.googleapis.com/upload/v2/publishers/$PUB_ID/items/$EXT_ID:upload" | tee upload.json
+
+      - name: Aguardar processamento do upload
+        env:
+          TOKEN: ${{ steps.auth.outputs.token }}
+          PUB_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          EXT_ID: ${{ secrets.CWS_EXTENSION_ID }}
+        run: |
+          BASE="https://chromewebstore.googleapis.com"
+          for i in $(seq 1 12); do
+            STATUS=$(curl -sS -H "Authorization: Bearer $TOKEN" \
+              "$BASE/v2/publishers/$PUB_ID/items/$EXT_ID:fetchStatus")
+            echo "Tentativa $i: $STATUS"
+            if echo "$STATUS" | grep -vq "IN_PROGRESS"; then
+              break
+            fi
+            sleep 5
+          done
+
+      - name: Enviar para publicação (revisão do Google)
+        env:
+          TOKEN: ${{ steps.auth.outputs.token }}
+          PUB_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          EXT_ID: ${{ secrets.CWS_EXTENSION_ID }}
+        run: |
+          curl -i -sS -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"publishType":"DEFAULT_PUBLISH"}' \
+            "https://chromewebstore.googleapis.com/v2/publishers/$PUB_ID/items/$EXT_ID:publish"
