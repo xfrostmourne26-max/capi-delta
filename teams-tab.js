@@ -23,7 +23,7 @@ async function capiFindTeamsTab() {
   return (
     teams.find((t) => t.pinned) ||
     teams[0] ||
-    tabs.find((t) => t.pinned && capiIsLogin(capiTabUrl(t)) && /teams|5e3ce6c0/i.test(capiTabUrl(t))) ||
+    tabs.find((t) => capiIsLogin(capiTabUrl(t)) && /teams|5e3ce6c0/i.test(capiTabUrl(t))) ||
     null
   );
 }

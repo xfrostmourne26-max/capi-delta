@@ -127,29 +127,73 @@ function add(text, cls) {
 }
 
 function run(name, args) {
-  // O toggle ao lado do campo de mensagem decide isso — não depende da IA interpretar certo.
-  if (name === 'colar_texto_capi') args = { ...args, somenteTexto: modoSoTexto };
   return chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name, args });
 }
 
-// "SADE + descrição" (padrão) ou "Só a descrição" — vale pra próxima vez que a Capi for colar.
-let modoSoTexto = false;
-const btnModoColar = document.getElementById('btn-modo-colar');
-function aplicarModoColar() {
-  btnModoColar.classList.toggle('ativo', modoSoTexto);
-  btnModoColar.title = modoSoTexto
-    ? 'Ativo: ao colar, só a descrição da Capi substitui o campo. Clique para voltar a colar SADE + descrição.'
-    : 'Ao colar: SADE + descrição (padrão). Clique para colar só a descrição da Capi.';
+// Modo ocorrência: tudo que for digitado vira a descrição no padrão do COPOM (SOLICITANTE INFORMA...).
+let modoOcorrencia = false;
+let relato = [];
+let descricao = '';
+let gerando = false;
+const btnOcorrencia = document.getElementById('btn-ocorrencia');
+
+function novaOcorrencia() { relato = []; descricao = ''; }
+
+function alternarOcorrencia() {
+  modoOcorrencia = !modoOcorrencia;
+  novaOcorrencia();
+  btnOcorrencia.setAttribute('aria-pressed', String(modoOcorrencia));
+  btnOcorrencia.textContent = modoOcorrencia ? '✓ Ocorrência' : '📝 Ocorrência';
+  btnOcorrencia.title = modoOcorrencia ? 'Modo ocorrência LIGADO. Clique para sair.' : 'Modo ocorrência desligado. Clique para ligar.';
+  document.getElementById('faixa-ocorrencia').hidden = !modoOcorrencia;
+  const form = document.getElementById('f');
+  form.classList.toggle('ocorrencia', modoOcorrencia);
+  form.querySelector('[type="submit"]').textContent = modoOcorrencia ? 'Gerar' : 'Enviar';
+  const q = document.getElementById('q');
+  q.placeholder = modoOcorrencia ? 'Descreva o que o solicitante contou…' : 'Peça algo ao Capi…';
+  q.focus();
 }
-chrome.storage.local.get('capi_colar_modo', ({ capi_colar_modo }) => {
-  modoSoTexto = capi_colar_modo === 'so-texto';
-  aplicarModoColar();
+btnOcorrencia.addEventListener('click', alternarOcorrencia);
+document.getElementById('btn-nova-ocorrencia').addEventListener('click', () => {
+  novaOcorrencia();
+  add('Nova ocorrência. Pode contar.', 'bot');
+  document.getElementById('q').focus();
 });
-btnModoColar.addEventListener('click', () => {
-  modoSoTexto = !modoSoTexto;
-  aplicarModoColar();
-  chrome.storage.local.set({ capi_colar_modo: modoSoTexto ? 'so-texto' : 'sade-mais-texto' });
-});
+
+function acoesDaDescricao(texto) {
+  const box = document.createElement('div');
+  box.className = 'act';
+  const botao = (nome, fn) => box.append(Object.assign(document.createElement('button'), { type: 'button', textContent: nome, onclick: fn }));
+  const colar = (somenteTexto) => run('colar_texto_capi', { texto, somenteTexto })
+    .then((r) => add(window.CapiUpdate.formatActionResult('colar_texto_capi', r), 'bot'));
+  botao('Copiar', () => navigator.clipboard.writeText(texto).then(() => add('✓ Descrição copiada.', 'bot')));
+  botao('Colar (SADE + descrição)', () => colar(false));
+  botao('Colar só a descrição', () => colar(true));
+  log.appendChild(box);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function gerarDescricao(texto) {
+  add(texto, 'me');
+  if (descricao && /^(colar?|cole|manda)\b.*(sade|siscop)/i.test(texto)) return acoesDaDescricao(descricao);
+  gerando = true;
+  relato.push(texto);
+  const status = add('📝 Gerando descrição da ocorrência…', 'bot');
+  try {
+    const pedido = `REDIJA agora a descrição da ocorrência seguindo à risca as regras de descrição. Não use ações. RELATO DO OPERADOR:\n${relato.join('\n')}`;
+    const data = await Gemini.askGemini(pedido.match(/[\s\S]{1,1500}/g).slice(-12).map((text) => ({ role: 'user', text })));
+    if (!data.reply) throw new Error('resposta vazia');
+    renderBotText(status, data.reply);
+    // Se a IA só fez uma pergunta, não oferece colar.
+    if (/SOLICITANTE/.test(data.reply)) { descricao = data.reply; acoesDaDescricao(descricao); }
+  } catch (err) {
+    relato.pop();
+    status.textContent = `Não consegui gerar a descrição (${err.message}). Tente de novo.`;
+    document.getElementById('q').value = texto;
+  } finally {
+    gerando = false;
+  }
+}
 
 function addAction(a) {
   if (!NEEDS_CONFIRM.has(a.name)) {
@@ -220,9 +264,10 @@ async function send(text) {
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   const t = input.value.trim();
-  if (!t) return;
+  if (!t || gerando) return;
   input.value = '';
-  send(t);
+  if (modoOcorrencia) gerarDescricao(t);
+  else send(t);
 });
 document.querySelectorAll('#quick button').forEach((b) => {
   b.addEventListener('click', () => {
@@ -746,3 +791,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   sendResponse({ ok: true });
   return false;
 });
+
+// Abriu o painel: já cai no campo de chat (o Chrome pode demorar a entregar o foco ao painel).
+const focarChat = () => { if ([null, document.body].includes(document.activeElement)) document.getElementById('q')?.focus(); };
+window.focus();
+[0, 150, 500].forEach((ms) => setTimeout(focarChat, ms));
+window.addEventListener('focus', focarChat);

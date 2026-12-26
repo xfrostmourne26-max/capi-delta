@@ -8,6 +8,7 @@
   window.__capiHubBridge = true;
 
   // A página usa isto para saber se o Capi está instalado e qual versão (botão "Baixar/Atualizar o Capi").
+  document.documentElement.dataset.capiId = chrome.runtime.id;
   document.documentElement.dataset.capiVersion = chrome.runtime.getManifest().version;
 
   const PEDIDOS = {

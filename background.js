@@ -1,13 +1,8 @@
 importScripts('core.js', 'teams-tab.js', 'seasons.js');
 
 const IMPORTANT_SOURCES_KEY = 'capi_important_sources';
-const LAST_UPDATE_NOTIFIED_KEY = 'capi_last_update_notified_version';
 
 const sidePanelPorts = new Map(); // windowId -> Set<Port>
-
-const REMOTE_MANIFEST_URL =
-  `https://raw.githubusercontent.com/${CAPI_CONFIG.GITHUB_REPO}/${CAPI_CONFIG.GITHUB_BRANCH}/manifest.json`;
-const GITHUB_RELEASES_URL = `https://github.com/${CAPI_CONFIG.GITHUB_REPO}/archive/refs/heads/${CAPI_CONFIG.GITHUB_BRANCH}.zip`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -15,65 +10,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* Versão / atualização                                                */
 /* ------------------------------------------------------------------ */
 
-function compareVersions(a, b) {
-  const pa = String(a || '0').split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = String(b || '0').split('.').map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] || 0) - (pb[i] || 0);
-    if (diff) return diff;
-  }
-  return 0;
-}
-
-async function updateViaStore() {
-  const current = chrome.runtime.getManifest().version;
+// A Chrome Web Store já atualiza sozinha; isto só antecipa a checagem (botão do hub e comando "atualizar").
+async function capiAtualizar() {
+  const currentVersion = chrome.runtime.getManifest().version;
   try {
-    const result = await chrome.runtime.requestUpdateCheck();
-    const status = result?.status ?? result?.[0];
-    const version = result?.details?.version ?? result?.[1]?.version;
-    if (status === 'update_available') {
-      setTimeout(() => chrome.runtime.reload(), 800);
-      return { ok: true, status, currentVersion: current, latestVersion: version, updating: true };
-    }
-    return { ok: true, status: status || 'no_update', currentVersion: current, latestVersion: current, updating: false };
+    const { status, version } = await chrome.runtime.requestUpdateCheck();
+    return { ok: true, status, updating: status === 'update_available', currentVersion, latestVersion: version || currentVersion };
   } catch (err) {
-    return { ok: false, status: 'error', currentVersion: current, error: err?.message };
+    return { ok: false, status: 'error', currentVersion, error: err?.message };
   }
 }
 
-async function checkLatestVersionFromGitHub() {
-  const localVersion = chrome.runtime.getManifest().version;
-  try {
-    const res = await fetch(`${REMOTE_MANIFEST_URL}?t=${Date.now()}`, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const latest = (await res.json())?.version || localVersion;
-    return {
-      ok: true,
-      installed: true,
-      currentVersion: localVersion,
-      latestVersion: latest,
-      updateAvailable: compareVersions(latest, localVersion) > 0,
-      releaseUrl: GITHUB_RELEASES_URL
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      installed: true,
-      currentVersion: localVersion,
-      latestVersion: localVersion,
-      updateAvailable: false,
-      releaseUrl: GITHUB_RELEASES_URL,
-      error: err?.message
-    };
-  }
-}
-
-async function smartUpdate() {
-  const store = await updateViaStore();
-  if (store.updating) return { ...store, source: 'store' };
-  const gh = await checkLatestVersionFromGitHub();
-  return { ...gh, source: 'github', storeStatus: store.status };
-}
+// Download da versão nova concluído: aplica na hora (a folga deixa a resposta chegar ao site).
+chrome.runtime.onUpdateAvailable.addListener(() => setTimeout(() => chrome.runtime.reload(), 1500));
 
 /* ------------------------------------------------------------------ */
 /* Fontes Importantes do Teams (filtro estrito)                       */
@@ -407,6 +356,11 @@ async function capiProcessarMensagem(texto) {
 
 // Frases do balão publicadas no CopHub: muda na Vercel, sem lançar atualização.
 async function capiBuscarFalas() {
+  // Base de informações: mesma atualização (ao iniciar e de hora em hora). Se falhar, vale a última cópia.
+  fetch(`${CAPI_HUB_URL}/capi-conhecimento.json`, { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((base) => Array.isArray(base) && chrome.storage.local.set({ capi_conhecimento: base }))
+    .catch(() => {});
   const res = await fetch(`${CAPI_HUB_URL}/capi-falas.json`, { cache: 'no-store' });
   if (res.ok) await chrome.storage.local.set({ capi_falas: await res.json() });
 }
@@ -811,13 +765,7 @@ const ACTIONS = {
 
   copycom_gerar: copycomGerar,
 
-  async check_update() {
-    const result = await smartUpdate();
-    if (!result.updating && result.updateAvailable && result.releaseUrl) {
-      chrome.tabs.create({ url: result.releaseUrl });
-    }
-    return result;
-  }
+  check_update: capiAtualizar
 };
 
 // Ações que mexem em dados de verdade: o painel só manda "confirmado: true" depois do "Sim" do operador.
@@ -842,30 +790,6 @@ async function runAction(name, args) {
   } catch (err) {
     return { ok: false, error: err?.message };
   }
-}
-
-/* ------------------------------------------------------------------ */
-/* Aviso proativo de nova versão (verificação periódica em segundo plano) */
-/* ------------------------------------------------------------------ */
-
-async function checkForUpdateInBackground() {
-  const result = await smartUpdate();
-  if (result?.updating) return;
-  if (!result?.updateAvailable) return;
-
-  const { [LAST_UPDATE_NOTIFIED_KEY]: lastNotified } = await chrome.storage.local.get(
-    LAST_UPDATE_NOTIFIED_KEY
-  );
-  if (lastNotified === result.latestVersion) return;
-
-  await chrome.storage.local.set({ [LAST_UPDATE_NOTIFIED_KEY]: result.latestVersion });
-  await chrome.storage.local.set({ capi_new_version: result.latestVersion });
-  await chrome.notifications.create(`capi-update:${result.latestVersion}`, {
-    type: 'basic',
-    iconUrl: capiIconeAtual(128),
-    title: '🦫 Nova versão do Capi disponível!',
-    message: `v${result.latestVersion} já está pronta. Clique aqui para baixar.`
-  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -912,6 +836,8 @@ async function handleTeamsUnread({ items = [], abriu }) {
   const { capi_teams_unread: antes = [], capi_teams_aviso: ultimoAviso = 0 } =
     await chrome.storage.local.get(['capi_teams_unread', 'capi_teams_aviso']);
   await chrome.storage.local.set({ capi_teams_unread: items });
+  // O usuário abriu o Teams: o que não está mais como não lido foi visto.
+  if (abriu) await capiMarcarLidas((n) => !items.some((i) => i.sourceId === n.sourceId));
   const conhecidas = new Set(antes.map((i) => i.sourceId));
   const novas = items.some((i) => !conhecidas.has(i.sourceId));
   // Trocar de aba toda hora não deve repetir o mesmo lembrete: intervalo mínimo de 2 minutos.
@@ -930,6 +856,8 @@ async function handleTeamsUnread({ items = [], abriu }) {
 async function ensureTeamsNewsTab() {
   const cfg = CAPI_CONFIG.TEAMS_NEWS;
   if (!cfg?.AUTO_OPEN || !cfg.URL) return;
+  await sleep(4000); // dá tempo de as abas restauradas/recarregando informarem a URL
+  if (await capiFindTeamsTab()) return; // já existe uma aba do Teams: não mexe
   await capiTeamsTab({ url: cfg.URL, activate: false });
 }
 
@@ -978,10 +906,8 @@ async function abrirOuFocarCopHub({ recarregarSeExistir = true, focar = true } =
   return nova;
 }
 
-// Aviso de versão nova para o balão + ícone da data.
+// Ícone da data e falas do balão.
 async function aoIniciar() {
-  const { capi_new_version: v } = await chrome.storage.local.get('capi_new_version');
-  if (v && compareVersions(v, chrome.runtime.getManifest().version) <= 0) await chrome.storage.local.remove('capi_new_version');
   await capiAtualizarIcone().catch((e) => console.warn('[Capi] ícone:', e));
   await capiBuscarFalas().catch(() => {});
   chrome.alarms.create('capi-icone', { periodInMinutes: 60 });
@@ -1004,13 +930,6 @@ chrome.notifications.onClicked.addListener((id) => {
     });
     return;
   }
-  if (id.startsWith('capi-update:')) {
-    chrome.tabs.create({ url: GITHUB_RELEASES_URL });
-  }
-});
-
-chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === 'capi-update-check') checkForUpdateInBackground();
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -1072,7 +991,9 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   await syncImportantBadge();
   ensureTeamsNewsTab();
 
-  chrome.alarms.create('capi-update-check', { periodInMinutes: 360 }); // a cada 6h
+  // Sobras da antiga checagem pelo GitHub.
+  chrome.alarms.clear('capi-update-check');
+  chrome.storage.local.remove(['capi_new_version', 'capi_last_update_notified_version']);
   await aoIniciar();
   await verificarAcessoAosSites();
   await prepararTodasAsAbas();     // injeta core/content/floating primeiro (com await)
@@ -1105,9 +1026,7 @@ chrome.runtime.onStartup.addListener(async () => {
   await ensureDefaultImportantSource();
   await syncImportantBadge();
   ensureTeamsNewsTab();
-  chrome.alarms.create('capi-update-check', { periodInMinutes: 360 });
   triggerAutoBindOnAllTabs();
-  checkForUpdateInBackground();
 });
 
 // Recebe "tab" de quem já tem ela à mão (atalho, menu, clique no ícone) — nunca busca de novo
@@ -1198,11 +1117,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       return true;
     }
-    case 'CHECK_GITHUB_UPDATE':
-      checkLatestVersionFromGitHub().then(sendResponse);
-      return true;
     case 'CAPI_UPDATE_NOW':
-      smartUpdate().then(sendResponse);
+      capiAtualizar().then(sendResponse);
       return true;
     case 'CAPI_REINJETAR': // o usuário acabou de liberar "Em todos os sites": volta a preparar as abas abertas
       verificarAcessoAosSites()
@@ -1325,8 +1241,8 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
       return;
     case 'CHECK_UPDATE':
     case 'UPDATE_NOW':
-      smartUpdate().then(sendResponse);
+      capiAtualizar().then(sendResponse);
       return true;
   }
 });
-importScripts('extras.js');
+importScripts('extras.js', 'alertas.js');

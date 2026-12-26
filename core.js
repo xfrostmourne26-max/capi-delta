@@ -127,13 +127,31 @@ const CAPI_CONFIG = {
       answer: 'Abrindo o painel de colagem rápida (SADE / SISCOP).',
       action: { name: 'paste_to_sade' }
     }
-  ],
-
-  GITHUB_REPO: 'xfrostmourne26-max/capi-delta',
-  GITHUB_BRANCH: 'main'
+  ]
 };
 
+// Base de informações publicada no CopHub (cophub/capi-conhecimento.json); o background a mantém no storage.
+let capiBase = [];
+chrome.storage.local.get('capi_conhecimento', (d) => { capiBase = d.capi_conhecimento || []; });
+chrome.storage.onChanged.addListener((c) => { if (c.capi_conhecimento) capiBase = c.capi_conhecimento.newValue || []; });
+
+const capiNormBase = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const capiLinha = (i) => `${i.titulo}${i.numero ? ` (${i.numero})` : ''}: ${i.texto || ''}`;
+
+// Responde sem IA só a perguntas curtas; pedidos como "gera a ocorrência..." seguem para a IA.
+function capiMatchBase(rawText) {
+  const t = ` ${capiNormBase(rawText)} `;
+  const palavras = t.trim().split(' ').length;
+  if (/ (gera|gerar|cria|criar|cola|colar|escreve|abre|abrir|copia|posta) /.test(t)) return null;
+  if (palavras > 5 && !(palavras <= 14 && / (numero|ramal|transfiro|transferir|qual|quais|tem|como|onde) /.test(t))) return null;
+  let achados = capiBase.filter((i) => (i.palavras || []).some((p) => t.includes(` ${capiNormBase(p)} `)));
+  if (!achados.length && / (numeros|ramais) /.test(t)) achados = capiBase.filter((i) => i.numero);
+  return achados.length ? { answer: achados.map(capiLinha).join('\n') } : null;
+}
+
 function capiMatchFAQ(rawText) {
+  const daBase = capiMatchBase(rawText);
+  if (daBase) return daBase;
   const text = String(rawText || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -367,7 +385,7 @@ Ações disponíveis:
 - list_alinhamentos {limite}: lista os alinhamentos gerais mais recentes do SANA (padrão 5).
 - post_alinhamento {titulo, texto, fixado}: publica um alinhamento geral no SANA. O operador SEMPRE confirma na tela antes de publicar — nunca diga que já publicou, diga que está pedindo a confirmação. Só use quando ele pedir explicitamente para publicar/postar/criar um alinhamento e já tiver dado (ou você já tiver redigido com ele) título e texto.
 - fechar_capi {}: fecha o chat lateral, o mini-chat da bolinha e o painel de botões de colar (NUNCA fecha abas ou janelas do navegador em si). Use quando o operador pedir pra fechar "essa janela", "o painel", "o chat" etc. — nesse contexto ele quer dizer as janelas do próprio Capi.
-- colar_texto_capi {texto}: cola a descrição no SADE. Um botão na tela do operador já decide se isso vai sozinho ou junto com os campos normais do SADE — você não escolhe isso, só manda o {texto} pronto; na sua resposta, diga só "vou colar a descrição" sem especificar se vai junto com mais alguma coisa. Só chame quando o operador pedir explicitamente para colar/mandar/enviar pro SADE; nunca cole sem ele pedir.
+- colar_texto_capi {texto}: cola a descrição no SADE. Você só manda o {texto} pronto; na sua resposta, diga só "vou colar a descrição". Só chame quando o operador pedir explicitamente para colar/mandar/enviar pro SADE; nunca cole sem ele pedir.
 - notify {title, message}.
 Se não precisar de ação, retorne "actions": []. Nunca invente sites ou links. Para conversar com uma pessoa específica no Teams, apenas sugira abrir o Teams (open_site "teams") — o próprio usuário continua a conversa por lá. Nunca peça nem repita senhas ou dados pessoais de ocorrências.
 
@@ -509,11 +527,12 @@ async function capiCallDirectGemini(settings, messages, sites, hasCopycomText) {
     modelName
   )}:generateContent?key=${encodeURIComponent(settings.apiKey)}`;
 
+  const base = capiBase.length ? `\nBASE DE INFORMAÇÕES DO COPOM (não invente números nem cidades fora dela):\n${capiBase.map(capiLinha).join('\n')}` : '';
   const payload = JSON.stringify({
     systemInstruction: {
       parts: [
         {
-          text: `${CAPI_SYSTEM_PROMPT}\nsites: ${JSON.stringify(sites)}\nhasCopycomText: ${Boolean(hasCopycomText)}`
+          text: `${CAPI_SYSTEM_PROMPT}\nsites: ${JSON.stringify(sites)}\nhasCopycomText: ${Boolean(hasCopycomText)}${base}`
         }
       ]
     },
@@ -736,7 +755,7 @@ function capiFormatActionResult(name, r) {
   }
   if (name === 'check_update') {
     if (r.updating) return `🔄 Atualizando para a v${r.latestVersion || '?'}... a página vai recarregar sozinha.`;
-    if (r.updateAvailable) return `🆕 Tem uma versão nova (v${r.latestVersion})! Abrindo a página de download...`;
+    if (r.status === 'throttled') return '⏳ O Chrome limitou a checagem. Tente de novo mais tarde.';
     return `✓ Você já está na versão mais recente (v${r.currentVersion || chrome.runtime.getManifest().version}).`;
   }
   return r.note || '✓ Feito!';

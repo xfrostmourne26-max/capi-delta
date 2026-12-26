@@ -41,8 +41,7 @@
   window.__capiFloat = true;
 
   const FALAS = {
-    msg: (n, onde) => `Ei, humano! ${n} mensagem(ns) nova(s) em ${onde}. Vai ler antes que a chefia pergunte 👀`,
-    update: (v) => `Saiu a versão ${v}. Me atualiza, vai? Tô me sentindo ultrapassada 🦫`
+    msg: (n, onde) => `Ei, humano! ${n} mensagem(ns) nova(s) em ${onde}. Vai ler antes que a chefia pergunte 👀`
   };
 
   const TAM = 64; // antes 54px — "ícones pequenos demais"
@@ -404,15 +403,14 @@
     const n = inbox.filter((m) => !m.read);
     if (n.length) falar(FALAS.msg(n.length, n[0].sourceLabel || 'Teams'));
   };
-  chrome.storage.local.get(['capi_inbox', 'capi_icon', 'capi_new_version', 'capi_pos', 'capi_falas', 'capi_prefs', 'capi_sistemas'], (d) => {
+  chrome.storage.local.get(['capi_inbox', 'capi_icon', 'capi_pos', 'capi_falas', 'capi_prefs', 'capi_sistemas'], (d) => {
     sistemasHosts = Object.keys(d.capi_sistemas || {});
     falasAtual = d.capi_falas || null;
     prefsAtual = d.capi_prefs || {};
     trocarIcone(d.capi_icon);
     document.documentElement.appendChild(host);
     atualizarVisibilidade(); // provisório — a resposta do background (abaixo) decide de vez
-    if (d.capi_new_version) falar(FALAS.update(d.capi_new_version));
-    else naoLidas(d.capi_inbox);
+    naoLidas(d.capi_inbox);
     if (d.capi_pos) posicionar(d.capi_pos.x, d.capi_pos.y);
    
   });
@@ -423,7 +421,6 @@
     if (c.capi_pos?.newValue && !arrasto) posicionar(c.capi_pos.newValue.x, c.capi_pos.newValue.y);
     if (document.visibilityState !== 'visible') return;
     if (c.capi_inbox && (c.capi_inbox.newValue?.length || 0) && c.capi_inbox.newValue[0].id !== c.capi_inbox.oldValue?.[0]?.id) naoLidas(c.capi_inbox.newValue);
-    if (c.capi_new_version?.newValue) falar(FALAS.update(c.capi_new_version.newValue));
   });
 
   // A bolinha SEGUE o usuário: só aparece na aba que ele está vendo, na janela em foco. O background decide

@@ -2,7 +2,9 @@
 
 Assistente (chat + atalhos + colagem) que liga o **SADE**, o **SISCOP**, o **Copycom**, o **SANA** e o **Microsoft Teams**.
 
-## Novidades da v1.0.0
+## Novidades da v2.0.0
+
+- Distribuição pela **Chrome Web Store**, com atualização automática; a checagem pelo GitHub foi removida.
 
 - **Alt+Shift+Q** volta a abrir *e fechar* o painel lateral: o painel reconecta ao background sempre que ele "dorme" (antes o Capi esquecia que o painel estava aberto e só tentava abrir de novo), o atalho age só na janela atual e a página de opções (aberta numa aba) não é mais confundida com o painel.
 - **Chat limpo**: o aviso de acesso aos sites e o botão *Liberar acesso aos sites* saíram do chat e foram para *Configurações › Acesso aos sites*.
@@ -110,6 +112,11 @@ O `teams-news.js` observa o Teams Web (aba aberta) e avisa quando entra mensagem
 
 ## Instalação / atualização
 
-Modo desenvolvedor: baixe o .zip (botão "Baixar o Capi" do hub), descompacte, `chrome://extensions › Modo do
-desenvolvedor › Carregar sem compactação`. O Capi avisa de versões novas. Depois de atualizar, recarregue (F5) as abas
-do SADE/SISCOP/hub.
+Instalação: [Chrome Web Store](https://chromewebstore.google.com/detail/capi-delta/bbhanmbjdldaeikkdgnbhfoflhfpamnb).
+
+Publicar versão nova:
+
+1. Aumente `version` no `manifest.json` (a loja recusa número igual ou menor).
+2. Compacte o **conteúdo** da pasta em um .zip (o `manifest.json` precisa ficar na raiz; não inclua a pasta `.git`).
+3. [Painel do desenvolvedor](https://chrome.google.com/webstore/devconsole) › item Capi › **Pacote** › **Fazer upload de novo pacote**.
+4. **Enviar para revisão**. Aprovada, o Chrome distribui sozinho.
