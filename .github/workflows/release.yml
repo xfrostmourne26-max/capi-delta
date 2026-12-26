@@ -44,12 +44,11 @@ jobs:
           PUB_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           EXT_ID: ${{ secrets.CWS_EXTENSION_ID }}
         run: |
-          BASE="https://chromewebstore.googleapis.com"
-          curl -fsS -X POST \
+          curl -i -sS -X POST \
             -H "Authorization: Bearer $TOKEN" \
             -H "Content-Type: application/zip" \
             --data-binary @extension.zip \
-            "$BASE/upload/v2/publishers/$PUB_ID/items/$EXT_ID:upload" | tee upload.json
+            "https://chromewebstore.googleapis.com/upload/v2/publishers/$PUB_ID/items/$EXT_ID:upload" | tee upload.json
 
       - name: Aguardar processamento do upload
         env:
@@ -59,7 +58,7 @@ jobs:
         run: |
           BASE="https://chromewebstore.googleapis.com"
           for i in $(seq 1 12); do
-            STATUS=$(curl -fsS -H "Authorization: Bearer $TOKEN" \
+            STATUS=$(curl -sS -H "Authorization: Bearer $TOKEN" \
               "$BASE/v2/publishers/$PUB_ID/items/$EXT_ID:fetchStatus")
             echo "Tentativa $i: $STATUS"
             if echo "$STATUS" | grep -vq "IN_PROGRESS"; then
@@ -74,7 +73,7 @@ jobs:
           PUB_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           EXT_ID: ${{ secrets.CWS_EXTENSION_ID }}
         run: |
-          curl -fsS -X POST \
+          curl -i -sS -X POST \
             -H "Authorization: Bearer $TOKEN" \
             -H "Content-Type: application/json" \
             -d '{"publishType":"DEFAULT_PUBLISH"}' \
