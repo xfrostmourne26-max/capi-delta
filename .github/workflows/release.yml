@@ -16,20 +16,10 @@ jobs:
       - name: Baixar código
         uses: actions/checkout@v4
 
-      - name: Configurar Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Instalar dependências e gerar build
-        run: |
-          npm ci
-          npm run build
-
       - name: Gerar ZIP com manifest.json na raiz
         run: |
-          # Troque "dist" se o seu manifest.json estiver em outra pasta (ou use "." se estiver na raiz)
-          (cd dist && zip -qr "$GITHUB_WORKSPACE/extension.zip" .)
+          # Se o manifest.json estiver em uma subpasta (ex.: src ou extension), troque "." por ela
+          (cd . && zip -qr "$GITHUB_WORKSPACE/extension.zip" . -x ".git/*" ".github/*")
           unzip -l extension.zip | head -n 20
 
       - name: Obter access_token temporário
