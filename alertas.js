@@ -36,7 +36,7 @@ async function capiCobrar() {
   await chrome.storage.local.set({ capi_cobrado: cobrado });
 }
 
-chrome.alarms.create('capi-cobranca', { periodInMinutes: 1 });
+chrome.alarms.get('capi-cobranca').then((a) => a || chrome.alarms.create('capi-cobranca', { periodInMinutes: 1 }));
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'capi-cobranca') capiCobrar().catch((e) => console.warn('[Capi] cobrança:', e)); });
 
 chrome.runtime.onMessage.addListener((msg, sender) => {

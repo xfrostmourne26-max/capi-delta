@@ -2660,7 +2660,7 @@
       // O background conversa com as páginas do hub por aqui (ponte window.postMessage, ver pageCall).
       if (msg?.type === 'HUB_CALL') {
         const op = String(msg.op || '');
-        const permitido = (IS_COPYCOM && msg.source === 'copycom' && op.startsWith('copycom.')) || (IS_SANA && msg.source === 'SANA' && op.startsWith('SANA.'));
+        const permitido = (IS_COPYCOM && msg.source === 'copycom' && op.startsWith('copycom.')) || (IS_SANA && msg.source === 'SANA' && op.startsWith('SANA.')) || (IS_HUB && msg.source === 'hub' && op.startsWith('hub.'));
         if (!permitido) {
           sendResponse({ ok: false, error: 'Esta aba não é a página do hub que a operação pede.' });
           return;
