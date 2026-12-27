@@ -47,6 +47,27 @@
         "default": "Alt+Shift+Q"
       },
       "description": "Abrir ou fechar o chat do Capi"
+    },
+    "pabxDisponivel": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+8"
+      },
+      "global": true,
+      "description": "PABX: ficar disponível"
+    },
+    "pabxCopiar": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+9"
+      },
+      "global": true,
+      "description": "PABX: copiar número"
+    },
+    "pabxCampo": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+7"
+      },
+      "global": true,
+      "description": "PABX: transferir (focar campo)"
     }
   },
   "side_panel": {
@@ -65,7 +86,8 @@
         "core.js",
         "content.js",
         "radial.js",
-        "floating.js"
+        "floating.js",
+        "pabx.js"
       ],
       "run_at": "document_idle",
       "all_frames": true
@@ -81,11 +103,6 @@
       ],
       "run_at": "document_start",
       "all_frames": false
-    },
-    {
-      "matches": ["https://pabxip.copom.pmpr.parana/*"],
-      "js": ["pabx.js"],
-      "run_at": "document_idle"
     },
     {
       "matches": [

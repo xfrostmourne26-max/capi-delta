@@ -3,6 +3,42 @@
   if (window.__capiPabx) return;
   window.__capiPabx = true;
 
+  let teclas = {};
+  const carregar = () => capiLoadShortcuts().then((m) => { teclas = m; });
+  carregar();
+  chrome.storage.onChanged.addListener((c) => { if (c.capi_shortcuts_v1) carregar(); });
+  const acaoDaTecla = (e) => Object.keys(teclas).find((id) => id.startsWith('pabx') && capiMatchesEvent(e, teclas[id]));
+  const enviar = (msg) => { try { chrome.runtime.sendMessage(msg, () => void chrome.runtime.lastError); } catch (_) {} };
+
+  // Fora do PABX: repassa os atalhos e mantém o alerta de INDISPONÍVEL preso na tela.
+  if (location.hostname !== 'pabxip.copom.pmpr.parana') {
+    let pabx, faixa;
+    const pintar = (v) => {
+      pabx = v;
+      if (window !== top) return;
+      if (!v?.perdida) { faixa?.remove(); faixa = null; return; }
+      if (faixa?.isConnected) return;
+      faixa = document.createElement('div');
+      const r = faixa.attachShadow({ mode: 'open' });
+      r.innerHTML = `<style>div{position:fixed;right:16px;bottom:120px;z-index:2147483647;font:700 14px system-ui;color:#fff;background:#dc2626;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0007;animation:p 1s infinite}
+        span{display:inline-block;font-size:30px;vertical-align:middle;animation:j .5s infinite}button{display:block;margin-top:8px;cursor:pointer}
+        @keyframes p{50%{background:#7f1d1d}}@keyframes j{50%{transform:translateY(-9px) rotate(9deg)}}</style>
+        <div role="alert"><span>🦫</span> Você está INDISPONÍVEL no PABX!<button>Voltar a ficar disponível</button></div>`;
+      r.querySelector('button').onclick = () => enviar({ type: 'CAPI_PABX_ACAO', acao: 'pabxDisponivel' });
+      document.documentElement.appendChild(faixa);
+    };
+    chrome.storage.local.get('capi_pabx', (d) => pintar(d.capi_pabx));
+    chrome.storage.onChanged.addListener((c) => { if (c.capi_pabx) pintar(c.capi_pabx.newValue); });
+    document.addEventListener('keydown', (e) => {
+      const acao = !e.repeat && pabx?.estado && acaoDaTecla(e);
+      if (!acao) return;
+      e.preventDefault();
+      enviar({ type: 'CAPI_PABX_ACAO', acao });
+    }, true);
+    return;
+  }
+  if (window !== top) return;
+
   const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
   const rotulo = (el) => norm(el.value && el.tagName === 'INPUT' ? el.value : el.innerText);
   const visivel = (el) => el.getClientRects().length > 0;
@@ -38,7 +74,7 @@
 
   const root = document.createElement('div').attachShadow({ mode: 'open' });
   root.innerHTML = `<style>div{position:fixed;right:10px;top:64px;z-index:2147483647;max-width:300px;font:14px system-ui;background:#fff;color:#111;border:2px solid #2563eb;border-radius:10px;padding:10px;box-shadow:0 6px 20px #0005}
-    div.alerta{border-color:#dc2626;background:#fef2f2}div[hidden]{display:none}button{margin:8px 6px 0 0;cursor:pointer}</style><div hidden role="status"><span></span><br></div>`;
+    div.alerta{border-color:#dc2626;background:#fef2f2;font-weight:700;animation:p 1s infinite}@keyframes p{50%{background:#fca5a5;transform:translateX(-6px)}}div[hidden]{display:none}button{margin:8px 6px 0 0;cursor:pointer}</style><div hidden role="status"><span></span><br></div>`;
   document.documentElement.appendChild(root.host);
   const caixa = root.querySelector('div');
   let timer;
@@ -71,21 +107,24 @@
 
   let confirmarDesligar = 0;
   const ATALHOS = {
-    KeyT: () => { const c = campo(); if (c) { c.focus(); c.select(); } },
-    Enter: () => { if (document.activeElement === campo()) clicar('TRANSFERIR'); },
-    KeyC: copiar,
-    KeyL: () => { if (['LOGIN', 'INDISPONIVEL', 'PAUSA'].includes(lerEstado())) ficarDisponivel(); },
-    KeyX: () => { // duas vezes, para não derrubar uma emergência sem querer
+    pabxCampo: () => { const c = campo(); if (c) { c.focus(); c.select(); } },
+    pabxTransferir: () => { if (campo()?.value.trim()) clicar('TRANSFERIR'); },
+    pabxCopiar: copiar,
+    pabxDisponivel: () => { if (['LOGIN', 'INDISPONIVEL', 'PAUSA'].includes(lerEstado())) ficarDisponivel(); },
+    pabxDesligar: () => { // duas vezes, para não derrubar uma emergência sem querer
       if (Date.now() - confirmarDesligar < 1500) { confirmarDesligar = 0; return clicar('DESLIGAR'); }
       confirmarDesligar = Date.now();
-      avisar('Aperte Alt+X de novo para DESLIGAR.', { alerta: true, ms: 1500 });
+      avisar('Repita o atalho para DESLIGAR.', { alerta: true, ms: 1500 });
     }
   };
+  const executar = (id) => { if (lerEstado()) ATALHOS[id]?.(); };
   document.addEventListener('keydown', (e) => {
-    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || !ATALHOS[e.code] || !lerEstado()) return;
+    const id = !e.repeat && acaoDaTecla(e);
+    if (!id || !lerEstado()) return;
     e.preventDefault();
-    ATALHOS[e.code]();
+    executar(id);
   }, true);
+  chrome.runtime.onMessage.addListener((m) => { if (m?.type === 'CAPI_PABX_CMD') executar(m.acao); });
 
   let anterior = '';
   let perdida = false;
@@ -93,12 +132,12 @@
     const estado = lerEstado();
     if (!estado || estado === anterior) return;
     // Perdida = tocou e caiu para indisponível sem passar por "Atendendo".
-    if (anterior === 'CHAMADA' && estado === 'INDISPONIVEL') perdida = true;
-    if (['DISPONIVEL', 'CHAMADA', 'ATENDENDO', 'PAUSA', 'LOGIN'].includes(estado)) perdida = false;
+    if (estado === 'INDISPONIVEL') perdida = true; // só some quando voltar a ficar disponível
+    if (['DISPONIVEL', 'CHAMADA', 'ATENDENDO', 'PAUSA'].includes(estado)) perdida = false;
     anterior = estado;
     const s = solicitante();
     if (perdida) {
-      avisar('🦫 Você perdeu uma ligação e está INDISPONÍVEL!', { alerta: true, ms: 0, acoes: [['Voltar a ficar disponível', ficarDisponivel]] });
+      avisar('🦫 Você está INDISPONÍVEL no PABX!', { alerta: true, ms: 0, acoes: [['Voltar a ficar disponível', ficarDisponivel]] });
     } else if (estado === 'CHAMADA' || estado === 'ATENDENDO') {
       avisar(`${estado === 'CHAMADA' ? '📞 Chamada' : '🎧 Atendendo'}${s ? ` · ${[s.fila, s.numero || 'número privado'].filter(Boolean).join(' · ')}` : ''}`,
         { ms: 6000, acoes: s?.numero ? [['Copiar número (Alt+C)', copiar]] : [] });
@@ -107,5 +146,5 @@
     } else caixa.hidden = true;
     try { chrome.runtime.sendMessage({ type: 'CAPI_PABX', estado, perdida }, () => void chrome.runtime.lastError); } catch (_) {}
   }
-  setInterval(verificar, 700);
+  chrome.storage.local.get('capi_pabx', (d) => { perdida = Boolean(d.capi_pabx?.perdida); setInterval(verificar, 700); });
 })();

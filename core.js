@@ -32,7 +32,7 @@ const CAPI_CONFIG = {
     //PROPRIO
     hub: { label: 'CopHub (início)', url: `${CAPI_HUB_URL}/` },
     copycom: { label: 'Copycom', url: `${CAPI_HUB_URL}/copycom/` },
-    sana: { label: 'SANA (Naturezas, Alinhamentos e QA)', url: `${CAPI_HUB_URL}/sana/` },
+    sana: { label: 'SANA (Naturezas e Monitorias)', url: `${CAPI_HUB_URL}/sana/` },
     suporte: { label: 'Suporte do CopHub (dúvidas frequentes)', url: `${CAPI_HUB_URL}/suporte/` },
     //INDRA
     indra: {label: 'INDRA', url:'https://login.indraweb.net/logon/LogonPoint/tmindex.html'},
@@ -177,6 +177,11 @@ function capiMatchFAQ(rawText) {
 const CAPI_SHORTCUT_STORAGE_KEY = 'capi_shortcuts_v1';
 
 const CAPI_SHORTCUT_DEFINITIONS = [
+  { id: 'pabxDisponivel', label: '☎️ PABX · Ficar disponível / voltar a logar', description: 'Funciona em qualquer aba; o Capi foca a janela do PABX.', defaultBinding: { alt: true, shift: false, ctrl: false, meta: false, code: 'KeyL', key: 'L' } },
+  { id: 'pabxCopiar', label: '☎️ PABX · Copiar número do solicitante', description: 'Funciona em qualquer aba; o Capi foca a janela do PABX.', defaultBinding: { alt: true, shift: false, ctrl: false, meta: false, code: 'KeyC', key: 'C' } },
+  { id: 'pabxCampo', label: '☎️ PABX · Ir ao campo de transferência', description: 'Funciona em qualquer aba; o Capi foca a janela do PABX.', defaultBinding: { alt: true, shift: false, ctrl: false, meta: false, code: 'KeyT', key: 'T' } },
+  { id: 'pabxTransferir', label: '☎️ PABX · Transferir (com número no campo)', description: 'Funciona em qualquer aba; o Capi foca a janela do PABX.', defaultBinding: { alt: true, shift: false, ctrl: false, meta: false, code: 'Enter', key: 'Enter' } },
+  { id: 'pabxDesligar', label: '☎️ PABX · Desligar (apertar 2 vezes)', description: 'Funciona em qualquer aba; o Capi foca a janela do PABX.', defaultBinding: { alt: true, shift: false, ctrl: false, meta: false, code: 'KeyX', key: 'X' } },
   {
     id: 'toggleQuickBar',
     label: 'Painel Colar (SADE ou SISCOP)',
@@ -379,13 +384,11 @@ Ações disponíveis:
 - paste_to_sade {}: abre o painel rápido de colar (botões SADE e COPYCOM) — funciona no SADE e no SISCOP, o Capi descobre sozinho qual o operador usa.
 - open_bind_panel {}: abre o painel de vincular campos e atalhos.
 - check_update {}: verifica/instala atualização da extensão.
-- search_SANA {query}: procura por naturezas, alinhamentos ou fichas no SANA — a enciclopédia interna da polícia (abre a aba sozinho se precisar). Use esta ação SEMPRE que o operador fizer uma pergunta de procedimento, dúvida sobre uma natureza ou "como proceder em X", mesmo sem ele dizer a palavra "pesquisar". Monte o {query} combinando TODO o assunto da conversa até aqui, não só a última frase curta do operador — se ele disse "uniformes" e depois só "orientações", busque "orientações uniforme", não "orientações" sozinho. Se a primeira busca não achar nada, tente de novo com outras palavras-chave do mesmo assunto antes de desistir. O resultado da busca, com os links clicáveis, aparece sozinho logo abaixo da sua resposta: NÃO repita links, NÃO chame open_site junto e responda só com uma frase curta (ex.: "Procurando no SANA...").
+- search_SANA {query}: procura por naturezas no SANA — a enciclopédia interna da polícia (abre a aba sozinho se precisar). Use esta ação SEMPRE que o operador fizer uma pergunta de procedimento, dúvida sobre uma natureza ou "como proceder em X", mesmo sem ele dizer a palavra "pesquisar". Monte o {query} combinando TODO o assunto da conversa até aqui, não só a última frase curta do operador — se ele disse "uniformes" e depois só "orientações", busque "orientações uniforme", não "orientações" sozinho. Se a primeira busca não achar nada, tente de novo com outras palavras-chave do mesmo assunto antes de desistir. O resultado da busca, com os links clicáveis, aparece sozinho logo abaixo da sua resposta: NÃO repita links, NÃO chame open_site junto e responda só com uma frase curta (ex.: "Procurando no SANA...").
 - search_copycom {query}: procura no Copycom categorias E opções dentro das categorias (ex.: "colisão").
 - open_copycom {categoria}: abre o Copycom já na categoria pedida.
 - open_teams_chat {tipo, mensagem}: abre o chat do Teams com o responsável pelo suporte (Luis Murilo Castilho). tipo: "suporte" (algo não funciona), "ideia" (sugestão de melhoria) ou "duvida" (dúvida que você não consegue resolver). {mensagem} é opcional e fica pré-escrita no chat. USE esta ação quando o operador pedir ajuda ou suporte humano, ou quando você tentou e não consegue resolver (erro, algo que você não sabe responder): diga em uma frase que pode chamar o suporte (o painel pergunta ao operador se ele quer ir antes de abrir o Teams) e coloque em {mensagem} um resumo curto do problema.
 - copycom_gerar {situacao}: o Capi escolhe a categoria no Copycom, preenche as opções e devolve o texto padronizado da ocorrência. Use quando o operador pedir para gerar/montar o texto "do Copycom" (ou "pelo Copycom"). {situacao} = TODO o relato do operador até aqui. Não confunda com a descrição livre escrita por você (regras mais abaixo): só use copycom_gerar quando ele falar em Copycom/categoria padronizada.
-- list_alinhamentos {limite}: lista os alinhamentos gerais mais recentes do SANA (padrão 5).
-- post_alinhamento {titulo, texto, fixado}: publica um alinhamento geral no SANA. O operador SEMPRE confirma na tela antes de publicar — nunca diga que já publicou, diga que está pedindo a confirmação. Só use quando ele pedir explicitamente para publicar/postar/criar um alinhamento e já tiver dado (ou você já tiver redigido com ele) título e texto.
 - fechar_capi {}: fecha o chat lateral, o mini-chat da bolinha e o painel de botões de colar (NUNCA fecha abas ou janelas do navegador em si). Use quando o operador pedir pra fechar "essa janela", "o painel", "o chat" etc. — nesse contexto ele quer dizer as janelas do próprio Capi.
 - colar_texto_capi {texto}: cola a descrição no SADE. Você só manda o {texto} pronto; na sua resposta, diga só "vou colar a descrição". Só chame quando o operador pedir explicitamente para colar/mandar/enviar pro SADE; nunca cole sem ele pedir.
 - notify {title, message}.
@@ -424,8 +427,6 @@ const CAPI_ALLOWED_ACTIONS = new Set([
   'open_site',
   'open_teams_chat',
   'copycom_gerar',
-  'list_alinhamentos',
-  'post_alinhamento',
   'notify',
   'paste_to_sade',
   'open_bind_panel',

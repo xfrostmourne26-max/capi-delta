@@ -94,7 +94,7 @@ document.querySelectorAll('nav.tabs button').forEach((btn) => {
 /* ------------------------------------------------------------------ */
 
 // Ações que alteram dados de verdade pedem um "Sim" aqui antes (o background também exige o `confirmado`).
-const NEEDS_CONFIRM = new Set(['post_alinhamento', 'open_teams_chat']);
+const NEEDS_CONFIRM = new Set(['open_teams_chat']);
 
 const URL_RE = /https?:\/\/[^\s<>"]+/g;
 
@@ -203,12 +203,7 @@ function addAction(a) {
   const box = document.createElement('div');
   box.className = 'act';
   const label = document.createElement('span');
-  if (a.name === 'post_alinhamento') {
-    // mostra exatamente o que vai ser publicado
-    const t = a.args || {};
-    label.style.whiteSpace = 'pre-wrap';
-    label.textContent = `Publicar este alinhamento geral no SANA${t.fixado ? ' (fixado)' : ''}?\n\n📌 ${t.titulo || '(sem título)'}\n\n${t.texto || '(sem texto)'}\n\n`;
-  } else if (a.name === 'open_teams_chat') {
+  if (a.name === 'open_teams_chat') {
     label.style.whiteSpace = 'pre-wrap';
     label.textContent = `Quer que eu te leve para o chat de suporte no Teams?${a.args?.mensagem ? `\n\nVou deixar escrito: "${a.args.mensagem}"` : ''}\n\n`;
   } else {
@@ -233,28 +228,12 @@ function addAction(a) {
 
 async function send(text) {
   add(text, 'me');
-  const hist = Gemini ? await Gemini.loadHistory() : [];
-  hist.push({ role: 'user', text });
-  if (Gemini) await Gemini.saveHistory(hist);
-
-  // 1) Resposta rápida e grátis por palavra-chave (sem IA), antes de gastar Gemini.
-  const faqHit = window.CapiFAQ ? window.CapiFAQ.match(text) : null;
-  if (faqHit) {
-    add(faqHit.answer, 'bot');
-    hist.push({ role: 'model', text: faqHit.answer });
-    if (Gemini) await Gemini.saveHistory(hist);
-    if (faqHit.siteKey) addAction({ name: 'open_site', args: { site: faqHit.siteKey } });
-    if (faqHit.action) addAction(faqHit.action);
-    return;
-  }
-
-  // 2) Sem palavra-chave reconhecida: pergunta para a IA (Gemini, grátis).
   const thinking = add('🦫 …', 'bot');
   try {
-    const data = await Gemini.askGemini(hist);
+    // Mesmo caminho do balão (background): dúvidas do suporte, equipe, SANA e IA, nesta ordem.
+    const data = await chrome.runtime.sendMessage({ type: 'CAPI_CHAT_MESSAGE', text });
+    if (!data?.ok) throw new Error(data?.error || 'o Capi não respondeu');
     renderBotText(thinking, data.reply || '…');
-    hist.push({ role: 'model', text: data.reply || '' });
-    if (Gemini) await Gemini.saveHistory(hist);
     (data.actions || []).slice(0, 3).forEach(addAction);
   } catch (err) {
     thinking.textContent = `Não consegui falar com a IA (${err.message}). Abra a aba "IA" acima para configurar sua chave API.`;

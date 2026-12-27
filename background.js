@@ -338,8 +338,9 @@ async function capiProcessarMensagem(texto) {
   hist.push({ role: 'user', text: texto });
   await CapiGemini.saveHistory(hist);
 
+  // Só os comandos (abrir site, ação) respondem na hora; dúvidas seguem a ordem do servidor.
   const faqHit = CapiFAQ.match(texto);
-  if (faqHit) {
+  if (faqHit && (faqHit.siteKey || faqHit.action)) {
     hist.push({ role: 'model', text: faqHit.answer });
     await CapiGemini.saveHistory(hist);
     const actions = [];
@@ -348,7 +349,23 @@ async function capiProcessarMensagem(texto) {
     return { reply: faqHit.answer, actions };
   }
 
-  const data = await CapiGemini.askGemini(hist);
+  let data;
+  try {
+    data = await CapiGemini.askGemini(hist);
+    const busca = (data.actions || []).find((a) => a.name === 'search_SANA');
+    if (busca) {
+      const r = await comAbaDoHub('sana', (tab) => hubCall(tab, 'SANA', 'SANA.buscar', { query: String(busca.args?.query || texto) }, 20000))
+        .catch(() => ({ ok: false }));
+      const achados = r.ok && r.data.length
+        ? r.data.map((i) => `[${i.tipo}] ${i.titulo}: ${i.trecho || ''}`).join('\n').slice(0, 1100)
+        : 'nada encontrado';
+      data = await CapiGemini.askGemini([...hist, { role: 'user', text: `RESULTADOS DO SANA: ${achados}\nPergunta: ${texto.slice(0, 300)}` }]);
+      data.actions = (data.actions || []).filter((a) => a.name !== 'search_SANA');
+    }
+  } catch (e) {
+    if (!faqHit) throw e;
+    data = { reply: faqHit.answer }; // sem IA: vale a resposta pronta
+  }
   hist.push({ role: 'model', text: data.reply || '' });
   await CapiGemini.saveHistory(hist);
   return { reply: data.reply || '', actions: (data.actions || []).slice(0, 3) };
@@ -720,26 +737,6 @@ const ACTIONS = {
     return { ok: true, note: `Encontrei no SANA:\n${resumo}` };
   },
 
-  async list_alinhamentos({ limite }) {
-    const r = await comAbaDoHub('sana', (tab) => hubCall(tab, 'SANA', 'SANA.listar-alinhamentos', { limite }, 20000));
-    if (!r.ok) return { ok: false, error: r.error };
-    if (!r.data.length) return { ok: true, note: 'Ainda não há alinhamentos gerais no SANA.' };
-    const dt = (iso) => { const d = new Date(iso); return Number.isNaN(+d) ? '' : d.toLocaleDateString('pt-BR'); };
-    const linhas = r.data.map((a) => `• ${a.fixado ? '📌 ' : ''}${a.titulo}${dt(a.data) ? ` (${dt(a.data)})` : ''}${a.trecho ? `\n  ${a.trecho}` : ''}\n  ${a.url}`);
-    return { ok: true, note: `Alinhamentos gerais mais recentes:\n${linhas.join('\n')}` };
-  },
-
-  // Publica no SANA. Só roda com "confirmado: true", que o painel do Capi só envia depois do "Sim" do operador.
-  async post_alinhamento({ titulo, texto, fixado }) {
-    const tab = await abaDoHub('sana');
-    const r = await hubCall(tab, 'SANA', 'SANA.criar-alinhamento', { titulo, texto, fixado: Boolean(fixado) }, 20000);
-    if (!r.ok) {
-      await chrome.tabs.update(tab.id, { active: true }).catch(() => {}); // leva até o SANA para ele poder entrar
-      return { ok: false, error: r.error };
-    }
-    return { ok: true, note: `✅ Alinhamento publicado no SANA${r.data?.url ? `:\n${r.data.url}` : '.'}` };
-  },
-
   async colar_texto_capi({ texto, somenteTexto }) {
     if (!texto || !String(texto).trim()) return { ok: false, error: 'Sem texto para colar.' };
     return irParaSistema(somenteTexto ? 'capi-so' : 'capi', null, String(texto));
@@ -769,9 +766,9 @@ const ACTIONS = {
 };
 
 // Ações que mexem em dados de verdade: o painel só manda "confirmado: true" depois do "Sim" do operador.
-const ACOES_COM_CONFIRMACAO = new Set(['post_alinhamento', 'open_teams_chat']);
+const ACOES_COM_CONFIRMACAO = new Set(['open_teams_chat']);
 // Resultados que viram parte da conversa (assim "cola isso no SADE" / "resume" funcionam na mensagem seguinte).
-const ACOES_NO_HISTORICO = new Set(['copycom_gerar', 'list_alinhamentos', 'search_SANA', 'search_copycom']);
+const ACOES_NO_HISTORICO = new Set(['copycom_gerar', 'search_SANA', 'search_copycom']);
 
 async function runAction(name, args) {
   const fn = ACTIONS[name];

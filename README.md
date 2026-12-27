@@ -16,7 +16,7 @@ Assistente (chat + atalhos + colagem) que liga o **SADE**, o **SISCOP**, o **Cop
 - **Mais sites com fala** (`cophub/capi-falas.json`: tiktok, reddit, geoguessr e clones, instagram, Banda B...). Cada
   site aceita uma lista de falas (sorteia uma). Nesses sites a bolinha aparece mesmo no modo "só sites da polícia".
   Edite o JSON no CopHub e publique: não precisa atualizar a extensão.
-- **Alinhamentos/buscas no SANA**: se o Capi precisar abrir o SANA só para consultar, abre em segundo plano e **fecha
+- **Buscas no SANA**: se o Capi precisar abrir o SANA só para consultar, abre em segundo plano e **fecha
   sozinho**; os links vêm no resultado (a IA não repete mais link nem chama `open_site` junto).
 - **Quem é você / quem é fulano**: o Capi lê a conta do Teams Web (melhor esforço) e o servidor usa o cadastro da equipe
   (`cophub/api/_equipe.js`) para responder "quem é...?". Se não reconhecer, digite o e-mail em
@@ -56,7 +56,7 @@ Uma extensão não consegue se dar essa permissão sozinha; só o Chrome/TI. Pol
 - **Copycom pela conversa**: *"gera o texto do Copycom: …"* (`copycom_gerar`) — o Capi escolhe a categoria, preenche
   as opções e devolve o texto pronto (e a resposta fica no histórico para um *"cola no SADE"* depois).
   Não mexe numa ocorrência que você já esteja preenchendo no Copycom (abre outra aba).
-- **SANA pela conversa**: `list_alinhamentos` (últimos alinhamentos gerais), `search_SANA` e `post_alinhamento`
+- **SANA pela conversa**: `search_SANA`
   (**publicar**: sempre mostra o texto e pede o seu "Sim" no painel lateral; exige estar logado no SANA como
   Supervisor ou superior — as regras do banco continuam valendo).
 - **Teams**: `open_teams_chat` abre o chat com o suporte (Luis Murilo Castilho) reaproveitando uma aba do Teams —

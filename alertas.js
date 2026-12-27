@@ -11,7 +11,7 @@ async function capiMarcarLidas(filtro) {
 async function capiCobrar() {
   const d = await chrome.storage.local.get(['capi_pabx', 'capi_inbox', 'capi_teams_unread', 'capi_pausa_estado', 'capi_cobrado']);
   const noPabx = (await chrome.tabs.query({ url: CAPI_PABX_URL })).length > 0;
-  const pabx = noPabx ? d.capi_pabx || {} : {};
+  const pabx = noPabx || d.capi_pabx?.perdida ? d.capi_pabx || {} : {};
   const cobrado = d.capi_cobrado || {};
   const emLigacao = pabx.estado === 'CHAMADA' || pabx.estado === 'ATENDENDO';
 
@@ -22,7 +22,7 @@ async function capiCobrar() {
     await chrome.notifications.create(id, { type: 'basic', iconUrl: capiIconeAtual(128), title, message, requireInteraction: true });
   };
 
-  if (pabx.perdida) await avisar('pabx', 'capi-pabx-perdida', '📵 Ligação perdida', 'Você está INDISPONÍVEL no PABX. Volte a ficar disponível.');
+  if (pabx.perdida) await avisar('pabx', 'capi-pabx-perdida', '📵 PABX indisponível', 'Você está INDISPONÍVEL no PABX. Volte a ficar disponível.');
   if (!emLigacao) { // não distrai durante o atendimento
     const fontes = await ensureDefaultImportantSource();
     const ativas = new Set(fontes.filter((f) => f.important !== false).map((f) => f.id));
@@ -46,9 +46,24 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     else delete capi_cobrado.pabx; // perdeu agora: avisa na hora
     await chrome.storage.local.set({ capi_pabx: { estado: msg.estado, perdida: msg.perdida, tabId: sender.tab.id }, capi_cobrado });
     await capiCobrar();
+    const win = await chrome.windows.get(sender.tab.windowId).catch(() => null);
+    if (win?.focused && sender.tab.active) return; // o aviso já aparece na própria tela do PABX
+    if (msg.perdida) await chrome.windows.update(sender.tab.windowId, { drawAttention: true });
+    else if (msg.estado === 'CHAMADA') await capiToast('📞 Chamada tocando no PABX!', 'pabx-chamada', { forcar: true, salvarNoChat: false });
   });
   return false;
 });
+
+async function capiPabxAcao(acao) {
+  const [aba] = await chrome.tabs.query({ url: CAPI_PABX_URL });
+  if (!aba) return;
+  const win = await chrome.windows.get(aba.windowId);
+  await chrome.windows.update(aba.windowId, win.state === 'minimized' ? { focused: true, state: 'normal' } : { focused: true });
+  await chrome.tabs.update(aba.id, { active: true });
+  setTimeout(() => chrome.tabs.sendMessage(aba.id, { type: 'CAPI_PABX_CMD', acao }).catch(() => {}), 250);
+}
+chrome.runtime.onMessage.addListener((msg) => { if (msg?.type === 'CAPI_PABX_ACAO') capiPabxAcao(msg.acao); return false; });
+chrome.commands.onCommand.addListener((cmd) => { if (cmd.startsWith('pabx')) capiPabxAcao(cmd); });
 
 chrome.notifications.onClicked.addListener(async (id) => {
   if (id.startsWith('teams:')) {

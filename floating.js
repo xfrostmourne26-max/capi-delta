@@ -46,6 +46,10 @@
 
   const TAM = 64; // antes 54px — "ícones pequenos demais"
   const host = document.createElement('div');
+  let tremor; // treme e pula enquanto o PABX estiver indisponível
+  const tremer = (p) => { tremor?.cancel(); if (p?.perdida) tremor = host.animate({ translate: ['0 0', '-6px -14px', '6px 0', '0 0'] }, { duration: 500, iterations: Infinity }); };
+  chrome.storage.local.get('capi_pabx', (d) => tremer(d.capi_pabx));
+  chrome.storage.onChanged.addListener((c) => { if (c.capi_pabx) tremer(c.capi_pabx.newValue); });
   host.style.display = 'none';
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
@@ -309,7 +313,6 @@
       { r: '🔎 Buscar no Copycom', fn: () => menu.formulario('Buscar no Copycom', [{ n: 'query', placeholder: 'termo' }], (v) => acao('search_copycom', v)) },
       { r: '🎯 Abrir categoria', fn: () => menu.formulario('Categoria do Copycom', [{ n: 'categoria', placeholder: 'nome da categoria' }], (v) => acao('open_copycom', v)) },
       { r: '📚 SANA', fn: () => acao('open_site', { site: 'sana' }) },
-      { r: '📌 Alinhamentos', fn: () => acao('list_alinhamentos', { limite: 5 }) }
     ] },
     { r: '🖥️ Sistemas', sub: [
       { r: '🚓 SADE', fn: () => acao('open_site', { site: 'sade' }) },
