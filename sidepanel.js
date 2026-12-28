@@ -605,11 +605,13 @@ chrome.storage.local.get('capi_prefs', ({ capi_prefs }) => {
   prefBolinha.value = capi_prefs?.bolinha || 'sempre';
   prefBaloes.checked = capi_prefs?.baloes !== false;
   document.getElementById('pref-falar').checked = capi_prefs?.falar !== false;
+  document.getElementById('pref-social').checked = capi_prefs?.social !== false;
 });
 function salvarPrefsCapi() {
-  chrome.storage.local.set({ capi_prefs: { bolinha: prefBolinha.value, baloes: prefBaloes.checked, falar: document.getElementById('pref-falar').checked } });
+  chrome.storage.local.set({ capi_prefs: { bolinha: prefBolinha.value, baloes: prefBaloes.checked, falar: document.getElementById('pref-falar').checked, social: document.getElementById('pref-social').checked } });
 }
 prefBolinha.addEventListener('change', salvarPrefsCapi);
+document.getElementById('pref-social').addEventListener('change', salvarPrefsCapi);
 prefBaloes.addEventListener('change', salvarPrefsCapi);
 
 // Orientação do painel de colar (vertical/horizontal) — o painel em si não tem mais esse botão,
@@ -707,7 +709,7 @@ document.getElementById('btn-limpar-chat').addEventListener('click', async () =>
   if (Gemini) await Gemini.saveHistory([]);
 });
 const prefFalar = document.getElementById('pref-falar');
-prefFalar.addEventListener('change', () => chrome.storage.local.set({ capi_prefs: { bolinha: prefBolinha.value, baloes: prefBaloes.checked, falar: prefFalar.checked } }));
+prefFalar.addEventListener('change', () => chrome.storage.local.set({ capi_prefs: { bolinha: prefBolinha.value, baloes: prefBaloes.checked, falar: prefFalar.checked, social: document.getElementById('pref-social').checked } }));
 const prefPausa = document.getElementById('pref-pausa-nome');
 chrome.storage.local.get('capi_pausa_nome', (d) => { prefPausa.value = d.capi_pausa_nome || ''; });
 prefPausa.addEventListener('change', () => chrome.storage.local.set({ capi_pausa_nome: prefPausa.value.trim(), capi_escala: null }));

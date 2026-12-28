@@ -337,7 +337,7 @@ async function capiToast(texto, chave = texto, opcoes = {}) {
   const exibiu = await tentarExibirNoBalao({
     id: notifId,
     titulo,
-    texto: msg,
+    texto: await capiPersonalizar(msg, opcoes.motivo),
     abrirUrl: opcoes.abrirUrl || '',
     acaoLabel,
     duracaoMs: opcoes.duracaoMs || 12000,
@@ -1113,6 +1113,76 @@ async function verificarPausas() {
     verificandoPausas = false;
   }
 }
+
+// ---------- Comentários direcionados (textos e frequência vêm do CopHub: api/_equipe.js) ----------
+async function capiDadosSociais(eu) {
+  const { capi_social_dados: c } = await chrome.storage.local.get('capi_social_dados');
+  if (c?.email === eu.email && Date.now() - c.em < 30 * 60e3) return c.social;
+  try {
+    const r = await fetch(`${CAPI_HUB_URL}/api/equipe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: eu.email }) });
+    if (!r.ok) throw new Error(r.status);
+    const social = (await r.json()).social || null;
+    await chrome.storage.local.set({ capi_social_dados: { email: eu.email, social, em: Date.now() } });
+    return social;
+  } catch (_) { return c?.email === eu.email ? c.social : null; }
+}
+
+const socialLigado = async () => {
+  const p = await prefsCapi();
+  return p.social !== false && p.falar !== false && await balaoLigado();
+};
+
+function noTurno(turno, agora) {
+  if (!turno) return true;
+  const min = (h) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3));
+  const n = agora.getHours() * 60 + agora.getMinutes();
+  const [i, f] = [min(turno.inicio), min(turno.fim)];
+  return i <= f ? n >= i && n <= f : n >= i || n <= f;
+}
+
+let falandoSocial = false;
+async function capiSocial() {
+  if (falandoSocial) return;
+  falandoSocial = true;
+  try {
+    if (!await socialLigado()) return;
+    const eu = await capiIdentidadeAtual();
+    if (!eu?.email) return;
+    const s = await capiDadosSociais(eu);
+    if (!s) return;
+    const agora = new Date();
+    const dia = diaOperacional(agora);
+    const { capi_social: e = {} } = await chrome.storage.local.get('capi_social');
+    const primeira = e.dia !== dia || e.email !== eu.email;
+    if (!primeira && (!noTurno(s.turno, agora) || agora - e.ultima < s.intervaloMin * 60e3)) return;
+
+    const pool = [...s.interacoes, ...s.comentarios];
+    let i = e.email === eu.email ? e.i || 0 : 0;
+    let texto = primeira
+      ? s.aniversario || s.interacoes[0] || s.saudacoes[agora.getDate() % s.saudacoes.length]
+      : pool[i++ % (pool.length || 1)];
+    if (!texto) return;
+    const h = agora.getHours();
+    texto = texto.replaceAll('{saudacao}', h >= 5 && h < 12 ? 'Bom dia' : h >= 12 && h < 18 ? 'Boa tarde' : 'Boa noite');
+
+    const r = await tentarExibirNoBalao({ id: `capi-social:${Date.now()}`, titulo: 'Capi 🦫', texto, duracaoMs: 12000, motivo: 'social' });
+    if (r.ok) await chrome.storage.local.set({ capi_social: { dia, email: eu.email, ultima: Date.now(), i } });
+  } finally { falandoSocial = false; }
+}
+
+// Põe o nome (às vezes) nas outras falas e a frase de "pausa:" na hora da pausa.
+async function capiPersonalizar(texto, motivo) {
+  const { capi_social_dados: c } = await chrome.storage.local.get('capi_social_dados');
+  const s = c?.social;
+  if (!s || !await socialLigado()) return texto;
+  if (motivo === 'pausa-agora' && s.pausa.length) return `${texto} ${s.pausa[Math.floor(Math.random() * s.pausa.length)]}`;
+  if ((motivo === 'link' || motivo === 'pausa-aviso') && Math.random() < 0.3) return `${s.primeiroNome}, ${texto[0].toLowerCase()}${texto.slice(1)}`;
+  return texto;
+}
+
+chrome.alarms.create('capi-social', { periodInMinutes: 2 });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'capi-social') capiSocial().catch(() => {}); });
+chrome.tabs.onActivated.addListener(() => { capiSocial().catch(() => {}); });
 
 // ---------- Eventos e limpeza automática ----------
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
