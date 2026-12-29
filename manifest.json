@@ -60,7 +60,7 @@
         "default": "Ctrl+Shift+9"
       },
       "global": true,
-      "description": "PABX: copiar número"
+      "description": "PABX: enviar número para o contato do SADE"
     },
     "pabxCampo": {
       "suggested_key": {

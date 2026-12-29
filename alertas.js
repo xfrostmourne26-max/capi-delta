@@ -54,7 +54,50 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   return false;
 });
 
-async function capiPabxAcao(acao) {
+// Alt+C: lê o número no PABX e escreve no CONTATO do SADE, sem trocar de aba nem de janela.
+async function capiLerNumeroPabx() {
+  const abas = await chrome.tabs.query({ url: CAPI_PABX_URL });
+  if (!abas.length) return { ok: false, error: 'Não encontrei a aba do PABX aberta.' };
+  const { capi_pabx } = await chrome.storage.local.get('capi_pabx');
+  const aba = abas.find((t) => t.id === capi_pabx?.tabId) || abas[0]; // a que está avisando o estado do operador
+  const pedir = () => chrome.tabs.sendMessage(aba.id, { type: 'CAPI_PABX_NUMERO' }, { frameId: 0 }).catch(() => null);
+  let r = await pedir();
+  if (!r && await ensureContentScriptReady(aba.id)) { // Capi atualizado com o PABX já aberto: religa sem recarregar a página
+    await chrome.scripting.executeScript({ target: { tabId: aba.id }, files: ['pabx.js'] }).catch(() => {});
+    r = await pedir();
+  }
+  return r || { ok: false, error: 'O PABX não respondeu. Quando não estiver em ligação, recarregue a página dele (F5).' };
+}
+
+async function capiAbaDoSade(origemTabId) {
+  const { [SISTEMAS_KEY]: aprendidos = {} } = await chrome.storage.local.get(SISTEMAS_KEY);
+  // Só o SADE de verdade (endereço ou site já aprendido): "sade" no título não basta, o telefone iria para outro site.
+  const lista = (await listarAbasSistema()).filter(({ tab, sistema }) => sistema === 'sade'
+    && (/harpya|syspm/i.test(tab.url.split(/[?#]/)[0]) || aprendidos[hostDe(tab.url)] === 'sade'));
+  lista.sort((a, b) => (b.tab.id === origemTabId) - (a.tab.id === origemTabId) || b.ts - a.ts);
+  return lista[0]?.tab || null;
+}
+
+async function capiPabxParaSade(origemTabId) {
+  let sade = null;
+  const levar = async () => {
+    const lido = await capiLerNumeroPabx();
+    if (!lido.ok) return lido;
+    sade = await capiAbaDoSade(origemTabId);
+    if (!sade) return { ok: false, error: `Não encontrei a aba do SADE aberta. Número: ${lido.numero}` };
+    const r = await ensureContentScriptReady(sade.id)
+      && await chrome.tabs.sendMessage(sade.id, { type: 'CAPI_CONTATO', numero: lido.numero }, { frameId: 0 }).catch(() => null);
+    return r || { ok: false, error: `A aba do SADE não respondeu. Número: ${lido.numero}` };
+  };
+  const r = await levar().catch((e) => ({ ok: false, error: `Não consegui enviar o número ao SADE (${e?.message || e}).` }));
+  // O aviso sai onde o atalho foi usado e também no SADE (podem estar em telas diferentes).
+  for (const id of new Set([origemTabId, sade?.id])) {
+    if (typeof id === 'number') chrome.tabs.sendMessage(id, { type: 'CAPI_AVISO', texto: r.ok ? r.note : `⚠ ${r.error}` }, { frameId: 0 }).catch(() => {});
+  }
+}
+
+async function capiPabxAcao(acao, origemTabId) {
+  if (acao === 'pabxCopiar') return capiPabxParaSade(origemTabId);
   const [aba] = await chrome.tabs.query({ url: CAPI_PABX_URL });
   if (!aba) return;
   const win = await chrome.windows.get(aba.windowId);
@@ -62,8 +105,8 @@ async function capiPabxAcao(acao) {
   await chrome.tabs.update(aba.id, { active: true });
   setTimeout(() => chrome.tabs.sendMessage(aba.id, { type: 'CAPI_PABX_CMD', acao }).catch(() => {}), 250);
 }
-chrome.runtime.onMessage.addListener((msg) => { if (msg?.type === 'CAPI_PABX_ACAO') capiPabxAcao(msg.acao); return false; });
-chrome.commands.onCommand.addListener((cmd) => { if (cmd.startsWith('pabx')) capiPabxAcao(cmd); });
+chrome.runtime.onMessage.addListener((msg, sender) => { if (msg?.type === 'CAPI_PABX_ACAO') capiPabxAcao(msg.acao, sender.tab?.id); return false; });
+chrome.commands.onCommand.addListener((cmd, tab) => { if (cmd.startsWith('pabx')) capiPabxAcao(cmd, tab?.id); });
 
 chrome.notifications.onClicked.addListener(async (id) => {
   if (id.startsWith('teams:')) {

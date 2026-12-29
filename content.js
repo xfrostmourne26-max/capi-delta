@@ -1261,7 +1261,7 @@
     return shadowRoot;
   }
 
-  function showToast(msg) {
+  function showToast(msg, ms = 2400) {
     mountShadowHost();
     const toast = shadowRoot?.getElementById('toast');
     if (!toast) return;
@@ -1270,7 +1270,7 @@
     clearTimeout(toast._t);
     toast._t = setTimeout(() => {
       toast.style.display = 'none';
-    }, 2400);
+    }, ms);
   }
 
   function makeBtn(label, bg = 'var(--btn)', extraClass = '') {
@@ -1567,6 +1567,69 @@
     };
     showToast(legendas[fonte] || 'Colado!');
     return { ok: true, sistema: meuSistema };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Telefone do PABX -> campo CONTATO do SADE (Alt + C)                 */
+  /* ------------------------------------------------------------------ */
+
+  function focoAtual() {
+    let el = document.activeElement;
+    for (let doc; el?.tagName === 'IFRAME' && (doc = getFrameDocSafe(el)) && doc.activeElement;) el = doc.activeElement;
+    return el;
+  }
+
+  // Não usa writeElementValue: ela põe o foco no campo e tiraria o cursor de onde o operador está digitando.
+  function definirValorSemFoco(el, valor) {
+    const win = el.ownerDocument.defaultView;
+    const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, valor);
+    for (const tipo of ['input', 'change']) el.dispatchEvent(new Event(tipo, { bubbles: true }));
+    if (el.ownerDocument.activeElement !== el) el.dispatchEvent(new Event('blur')); // há telas que só gravam ao sair do campo
+  }
+
+  // Plano B para máscaras que ignoram o valor pronto: insere como digitação.
+  function digitarNoCampo(el, valor) {
+    el.focus();
+    el.select();
+    el.ownerDocument.execCommand('insertText', false, valor);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  async function preencherContato(numero) {
+    await storagePronto;
+    const falha = (motivo) => ({ ok: false, error: `${motivo} Número: ${numero}` });
+    if (meuSistema !== 'sade') return falha('Esta aba não está reconhecida como SADE.');
+    autoDetectSadeFields();
+    let el = queryElementByDescriptor(bindings.contato);
+    if (el && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) el = el.querySelector('input:not([type="hidden"]), textarea');
+    if (!el) return falha('Não achei o campo CONTATO do SADE. Abra a ocorrência ou vincule o campo no painel de vínculos.');
+    if (el.disabled || el.readOnly) return falha('O campo CONTATO do SADE está bloqueado para edição.');
+
+    const digitos = (v) => String(v || '').replace(/\D/g, '');
+    const anterior = el.value;
+    if (digitos(anterior) === numero) return { ok: true, note: `O número ${numero} já está no CONTATO do SADE.` };
+
+    const foco = focoAtual();
+    const conferir = async (valor) => { await new Promise((r) => setTimeout(r, 200)); return digitos(el.value) === valor; }; // as máscaras agem logo depois
+    // Se o número inteiro não couber na máscara do campo, tenta sem o zero de discagem do começo.
+    let gravado = '';
+    for (const valor of new Set([numero, numero.replace(/^0+/, '')])) {
+      if (el.maxLength > 0 && valor.length > el.maxLength) continue;
+      definirValorSemFoco(el, valor);
+      if (!(await conferir(valor))) {
+        digitarNoCampo(el, valor);
+        if (!(await conferir(valor))) continue;
+      }
+      gravado = valor;
+      break;
+    }
+    if (!gravado && el.value !== anterior) definirValorSemFoco(el, anterior); // nunca deixa um número pela metade
+    if (foco && foco !== el && focoAtual() === el) {
+      if (foco.tagName === 'BODY') el.blur(); else foco.focus({ preventScroll: true });
+    }
+    if (!gravado) return falha('O campo CONTATO do SADE não aceitou o número.');
+    return { ok: true, note: `Número ${gravado} enviado ao CONTATO do SADE.${anterior.trim() ? ` (antes: ${anterior.trim()})` : ''}` };
   }
 
   /* ------------------------------------------------------------------ */
@@ -2388,6 +2451,10 @@
         e.preventDefault();
         e.stopPropagation();
         if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        if (def.id === 'pabxCopiar') { // telefone do PABX -> CONTATO do SADE; só tecla de verdade, não simulada pela página
+          if (e.isTrusted && !e.repeat) chrome.runtime.sendMessage({ type: 'CAPI_PABX_ACAO', acao: def.id }, () => void chrome.runtime.lastError);
+          return;
+        }
         executeShortcutAction(def.id);
         return;
       }
@@ -2638,6 +2705,16 @@
           autoDetectSadeFields();
         }
         sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg?.type === 'CAPI_CONTATO') {
+        preencherContato(String(msg.numero || '')).then(sendResponse, (e) => sendResponse({ ok: false, error: e?.message || String(e) }));
+        return true;
+      }
+
+      if (msg?.type === 'CAPI_AVISO') {
+        showToast(String(msg.texto || ''), 6000);
         return;
       }
 
