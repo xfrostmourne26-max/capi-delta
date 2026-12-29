@@ -703,7 +703,13 @@ const ACTIONS = {
     return { ok: true };
   },
 
-  async open_teams_chat({ tipo, mensagem }) {
+  async open_teams_chat({ tipo, mensagem, para }) {
+    if (para) {
+      const achados = capiAcharPessoa(await capiEquipe(), para);
+      if (achados.length !== 1) return { ok: false, error: achados.length ? `Achei mais de uma pessoa: ${achados.map((p) => p.nome).join(', ')}. Qual delas?` : `Não achei "${para}" nos contatos da equipe.` };
+      const base = CAPI_CONFIG.SUPORTE.TEAMS_BASE;
+      return capiTeamsChatTab(`${base}/l/chat/0/0?users=${encodeURIComponent(achados[0].email)}&message=${encodeURIComponent(String(mensagem || '').slice(0, 500))}`);
+    }
     const t = ['suporte', 'ideia', 'duvida'].includes(tipo) ? tipo : 'suporte';
     return capiTeamsChatTab(capiUrlChatSuporte(t, mensagem));
   },
@@ -1294,3 +1300,27 @@ importScripts('extras.js', 'alertas.js', 'lembretes.js');
 
 // Reavalia o ícone sempre que o service worker acorda, para não ficar com tema vencido.
 capiAtualizarIcone().catch(() => {});
+
+// ---------- Contatos da equipe (vêm do CopHub: api/_equipe.js) ----------
+async function capiEquipe() {
+  const eu = (await capiIdentidadeAtual()) || (await capiIdentidadeAtual({ atualizar: true }));
+  if (!eu?.email) return [];
+  const { capi_contatos: c } = await chrome.storage.local.get('capi_contatos');
+  if (c?.email === eu.email && Date.now() - c.em < 30 * 60e3) return c.pessoas;
+  try {
+    const r = await fetch(`${CAPI_HUB_URL}/api/equipe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: eu.email, lista: true }) });
+    const pessoas = (await r.json()).pessoas || [];
+    if (pessoas.length) await chrome.storage.local.set({ capi_contatos: { email: eu.email, pessoas, em: Date.now() } });
+    return pessoas;
+  } catch (_) { return c?.email === eu.email ? c.pessoas : []; }
+}
+function capiAcharPessoa(pessoas, termo) {
+  const n = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const t = n(termo).split(/\s+/);
+  return pessoas.filter((p) => p.email && t.every((k) => n(`${p.nome} ${p.apelido}`).split(/\s+/).includes(k)));
+}
+chrome.runtime.onMessage.addListener((msg, _s, responder) => {
+  if (msg?.type !== 'CAPI_EQUIPE_LISTA') return;
+  capiEquipe().then((pessoas) => responder({ pessoas }), () => responder({ pessoas: [] }));
+  return true;
+});

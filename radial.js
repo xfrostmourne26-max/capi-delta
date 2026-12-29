@@ -77,7 +77,7 @@
       for (const c of campos) {
         const el = document.createElement(c.opcoes ? 'select' : 'input');
         if (c.opcoes) for (const [v, t] of c.opcoes) el.add(new Option(t, v));
-        else Object.assign(el, { type: c.type || 'text', placeholder: c.placeholder || '', required: true, value: c.value || '' });
+        else Object.assign(el, { type: c.type || 'text', placeholder: c.placeholder || '', required: !c.opcional, value: c.value || '' });
         if (c.type === 'number') el.min = 1;
         el.name = c.n; f.append(el);
       }

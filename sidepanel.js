@@ -205,7 +205,7 @@ function addAction(a) {
   const label = document.createElement('span');
   if (a.name === 'open_teams_chat') {
     label.style.whiteSpace = 'pre-wrap';
-    label.textContent = `Quer que eu te leve para o chat de suporte no Teams?${a.args?.mensagem ? `\n\nVou deixar escrito: "${a.args.mensagem}"` : ''}\n\n`;
+    label.textContent = `${a.args?.para ? `Abrir o chat do Teams com ${a.args.para}?` : 'Quer que eu te leve para o chat de suporte no Teams?'}${a.args?.mensagem ? `\n\nVou deixar escrito: "${a.args.mensagem}"` : ''}\n\n`;
   } else {
     label.innerHTML = `Posso executar <code></code>?`;
     label.querySelector('code').textContent = `${a.name}${a.args ? ' ' + JSON.stringify(a.args) : ''}`;

@@ -296,7 +296,52 @@
       fn: () => chrome.runtime.sendMessage({ type: 'CAPI_LEMBRETE_APAGAR', id }, () => mostrarBalao('Lembrete apagado.', { duracaoMs: 4000 }))
     })));
   });
+  const sortear = (l) => l[Math.floor(Math.random() * l.length)];
+  const dizer = (t) => mostrarBalao(t, { duracaoMs: 12000 });
+  const comEquipe = (fn) => chrome.runtime.sendMessage({ type: 'CAPI_EQUIPE_LISTA' }, (r) => {
+    void chrome.runtime.lastError;
+    if (!r?.pessoas?.length) return dizer('Não consegui ver a equipe. Confira se o Teams está conectado com o seu e-mail cadastrado. 🦫');
+    fn(r.pessoas);
+  });
+  const nomeCurto = (p) => p.apelido || p.nome.split(' ').slice(0, 2).join(' ');
+  const contatos = (l) => l.filter((p) => p.email).map((p) => [p.email, `${nomeCurto(p)} · ${p.cargo}`]);
+  const mensagemPara = () => comEquipe((l) => menu.formulario('💌 Mensagem no Teams', [
+    { n: 'email', opcoes: contatos(l) },
+    { n: 'modelo', opcoes: [['', '✏️ Escrever a minha'], ['Oi! Pode me ajudar rapidinho?', '🙋 Pedir ajuda'], ['Oi! Consegue trocar um turno comigo? Te passo os detalhes.', '🔁 Trocar turno'], ['Bora uma pausa? ☕', '☕ Chamar para a pausa'], ['Parabéns! 🎉 Muitas felicidades!', '🎂 Dar parabéns'], ['Obrigado(a) pela força no plantão! 🦫', '💚 Agradecer']] },
+    { n: 'texto', placeholder: 'sua mensagem (opcional com modelo)', opcional: true }
+  ], (v) => {
+    const mensagem = [v.modelo, v.texto].filter(Boolean).join(' ');
+    if (!mensagem) return dizer('Escreva algo ou escolha um modelo. 🦫');
+    const p = l.find((x) => x.email === v.email);
+    acao('open_teams_chat', { para: p.nome, mensagem, confirmado: true });
+  }));
+  const quemE = () => comEquipe((l) => menu.formulario('🔎 Quem é?', [{ n: 'i', opcoes: l.map((p, i) => [i, nomeCurto(p)]) }], (v) => {
+    const p = l[v.i];
+    dizer(`${p.nome}: ${p.cargo}${p.turno ? `, turno ${p.turno}` : ''}. ${p.curiosidades.length ? sortear(p.curiosidades) : 'Ainda não sei curiosidades dessa pessoa.'}`);
+  }));
+  const curiosidade = () => comEquipe((l) => {
+    const p = sortear(l.filter((x) => x.curiosidades.length));
+    dizer(p ? `Você sabia? Sobre ${nomeCurto(p)}: ${sortear(p.curiosidades)}` : 'Ainda não tenho curiosidades. 🌿');
+  });
+  const aniversarios = () => comEquipe((l) => {
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    const prox = l.flatMap((p) => {
+      const [d, m] = String(p.aniversario).split('-').map(Number);
+      if (!d || !m) return [];
+      const q = new Date(hoje.getFullYear(), m - 1, d);
+      if (q < hoje) q.setFullYear(q.getFullYear() + 1);
+      return [{ p, q }];
+    }).sort((a, b) => a.q - b.q).slice(0, 3);
+    dizer(prox.length ? `🎂 ${prox.map(({ p, q }) => `${nomeCurto(p)} (${q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })})`).join(', ')}` : 'Nenhum aniversário cadastrado ainda. 🎈');
+  });
+  const FRASES = ['Uma ligação de cada vez. Você dá conta. 🦫', 'Calma na voz, capricho no endereço. 📍', 'Capivara não se estressa: ela respira e confere o SADE. 🌿', 'Ombros soltos, água por perto e bora. 💧', 'Do outro lado da linha tem alguém contando com você. 💚'];
   const opcoes = () => [
+    { r: '👥 Equipe', sub: [
+      { r: '💌 Mandar mensagem', fn: mensagemPara },
+      { r: '🔎 Quem é?', fn: quemE },
+      { r: '🎲 Curiosidade', fn: curiosidade },
+      { r: '🎂 Aniversários', fn: aniversarios }
+    ] },
     { r: '💬 Conversar', sub: [
       { r: '⚡ Perguntar rápido', fn: () => abrirMini() },
       { r: '🗂️ Chat completo', fn: () => abrirChatCompleto() },
@@ -325,6 +370,8 @@
     { r: '🦫 Capi', sub: [
       { r: '🌿 Dar capim', fn: () => mimo('🌿', 'Nhac! Capim fresquinho. Obrigada! 🦫') },
       { r: '❤️ Carinho', fn: () => mimo('❤️', 'Assim eu até atendo o 190 sorrindo.') },
+      { r: '🍀 Frase do plantão', fn: () => mimo('🍀', sortear(FRASES)) },
+      { r: '💧 Lembrar da água', fn: () => lembrar('Hora da água! 💧', 60, 'Daqui 1 hora eu lembro você de beber água. 💧') },
       { r: '🔄 Atualização', fn: () => acao('check_update') },
       { r: '🙈 Esconder aqui', fn: () => { escondida = true; atualizarVisibilidade(); } }
     ] }
@@ -363,7 +410,7 @@
     const box = document.createElement('div');
     box.style.cssText = 'margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap';
     const q = document.createElement('span');
-    q.textContent = 'Quer que eu te leve para o chat de suporte no Teams?';
+    q.textContent = a.args?.para ? `Abrir o chat do Teams com ${a.args.para}?${a.args.mensagem ? ` Mensagem: "${a.args.mensagem}"` : ''}` : 'Quer que eu te leve para o chat de suporte no Teams?';
     const mk = (txt, fn) => { const b = document.createElement('button'); b.textContent = txt; b.style.cssText = 'cursor:pointer;padding:3px 10px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit'; b.onclick = fn; return b; };
     const sim = mk('Sim', () => { box.remove(); chrome.runtime.sendMessage({ type: 'CAPI_RUN_ACTION', name: a.name, args: { ...(a.args || {}), confirmado: true } }, () => void chrome.runtime.lastError); });
     const nao = mk('Agora não', () => box.remove());
