@@ -645,6 +645,19 @@ function capiLerIdentidadeTeams() {
   return { email: m.email, name: (m.name || m.email.split('@')[0]).slice(0, 120), ts: Date.now() };
 }
 
+// Repete a chamada (até 3 vezes) em falha de rede, limite ou erro do servidor.
+async function capiFetchInsistente(url, opcoes) {
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      const res = await fetch(url, opcoes);
+      if (tentativa >= 3 || (res.status !== 429 && res.status < 500)) return res;
+    } catch (e) {
+      if (tentativa >= 3) throw e;
+    }
+    await capiSleep(800 * tentativa);
+  }
+}
+
 async function capiCallServerGemini(settings, messages, sites, hasCopycomText) {
   const serverUrl = settings.serverUrl || CAPI_DEFAULT_SERVER_URL;
   // Quem está falando (conta do Teams): o servidor usa isso, com o cadastro da equipe, para personalizar a resposta.
@@ -652,7 +665,7 @@ async function capiCallServerGemini(settings, messages, sites, hasCopycomText) {
   const eu = manual?.email ? manual : auto?.email ? auto : null;
   let res;
   try {
-    res = await fetch(serverUrl, {
+    res = await capiFetchInsistente(serverUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -723,6 +736,12 @@ async function capiAskGeminiLocal(messages) {
   );
   const hasCopycomText = Boolean(copycomPayload?.text);
 
+  // O cadastro da equipe só existe no servidor: perguntas sobre pessoas vão para lá mesmo com chave própria.
+  const ultima = String(messages.at(-1)?.text || '');
+  if (settings.apiKey && /quem (é|e|eh)\b|curiosidade|anivers|equipe|supervisor/i.test(ultima)) {
+    const doServidor = await capiCallServerGemini(settings, messages, sites, hasCopycomText).catch(() => null);
+    if (doServidor) return doServidor;
+  }
   if (settings.apiKey) {
     return capiCallDirectGemini(settings, messages, sites, hasCopycomText);
   }
