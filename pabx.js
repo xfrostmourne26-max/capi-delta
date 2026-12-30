@@ -60,16 +60,19 @@
 
   // Número: campo ao lado do de transferência; se não for legível, a última linha do histórico.
   // (Há chamadas só com "capturada", sem "entrante".) A fila só existe na linha "entrante".
+  let campoNumero; // onde o número já apareceu: se depois vier com letras, não vale o número antigo do histórico
   function solicitante() {
     const texto = document.body.innerText + [...document.querySelectorAll('textarea')].map((t) => t.value).join('\n');
     const ultimo = [...texto.matchAll(/Chamada\s+(?:entrante:|capturada)\s*\[([^\]]*)\]/g)].pop();
-    const doCampo = [...document.querySelectorAll('input')].filter((i) => visivel(i) && i !== campo())
-      .map((i) => i.value.trim()).find((v) => /^\d{8,}$|PRIVADO/i.test(v));
+    const achado = [...document.querySelectorAll('input')].filter((i) => visivel(i) && i !== campo())
+      .find((i) => /^\d{8,}$|PRIVADO/i.test(i.value.trim()));
+    if (achado) campoNumero = achado;
+    const doCampo = achado?.value.trim();
     const bruto = doCampo ?? ultimo?.[1];
     if (bruto === undefined) return null;
     const numero = bruto.replace(/\D/g, '');
     const entrante = [...texto.matchAll(/Chamada\s+entrante:\s*\[([^\]]*)\]\s*vinda\s+da\s+fila\s*\[([^\]]*)\]/g)].pop();
-    return { numero: /^(\d)\1+$/.test(numero) ? '' : numero, fila: entrante?.[1] === bruto ? entrante[2] : '' };
+    return { bruto, numero: /^(\d)\1+$/.test(numero) ? '' : numero, fila: entrante?.[1] === bruto ? entrante[2] : '' };
   }
 
   const root = document.createElement('div').attachShadow({ mode: 'open' });
@@ -89,10 +92,76 @@
   }
 
   async function copiar() {
-    const s = solicitante();
-    if (!s?.numero) return avisar('Sem número do solicitante (privado ou não identificado).');
+    const s = numeroDaChamadaAtual();
+    if (!s.ok) return avisar(s.error.replace('enviado', 'copiado'), { ms: 8000 });
     try { await navigator.clipboard.writeText(s.numero); avisar(`Número ${s.numero} copiado.`); }
     catch (_) { avisar(`Não consegui copiar. Número: ${s.numero}`, { ms: 8000 }); }
+  }
+
+  // SÓ o número da ligação ATUAL, nunca o de outra: o que já estava na tela quando a ligação anterior
+  // terminou é passado. Na dúvida, não entrega número nenhum.
+  const emLigacao = (e) => e === 'CHAMADA' || e === 'ATENDENDO';
+  const linhasDeChamada = () => [document.body.innerText, ...[...document.querySelectorAll('textarea')].map((t) => t.value)]
+    .join('\n').match(/Chamada\s+(?:entrante:|capturada)\s*\[[^\]]*\][^\n]*/g)?.map((l) => l.trim()) || [];
+  const noCampoDoNumero = () => (campoNumero?.isConnected ? campoNumero.value.trim() : '');
+  let passado = null; // { linhas: Map(linha -> quantas), campo } no fim da ligação anterior
+  let visto = '';
+
+  function marcarPassado() {
+    solicitante(); // localiza o campo do número
+    const linhas = new Map();
+    for (const l of linhasDeChamada()) linhas.set(l, (linhas.get(l) || 0) + 1);
+    passado = { linhas, campo: noCampoDoNumero() };
+  }
+  let assentando = 0;
+
+  function acompanhar() {
+    const estado = lerEstado();
+    if (!estado) return '';
+    const acabou = emLigacao(visto) && (!emLigacao(estado) || (visto === 'ATENDENDO' && estado === 'CHAMADA'));
+    if (acabou || (!passado && !emLigacao(estado))) {
+      marcarPassado();
+    }
+    // O PABX pode escrever a ligação encerrada com atraso: o que aparece e continua sem ligação também é passado.
+    if (!emLigacao(estado) && !assentando) {
+      assentando = setTimeout(() => {
+        assentando = 0;
+        const agora = lerEstado();
+        if (agora && !emLigacao(agora)) marcarPassado();
+      }, 2000);
+    }
+    visto = estado;
+    return estado;
+  }
+
+  function numeroDaChamadaAtual() {
+    const recusa = (error) => ({ ok: false, error: `${error} Nada foi enviado.` });
+    if (!emLigacao(acompanhar())) return recusa('Não há ligação em andamento no PABX.');
+    if (!passado) return recusa('O Capi começou a acompanhar o PABX no meio desta ligação e não tem como garantir que o número é dela.');
+    solicitante();
+
+    // Linhas do histórico que não existiam no fim da ligação anterior (vale em qualquer ordem de exibição).
+    const antigas = new Map(passado.linhas);
+    const novos = new Set();
+    for (const l of linhasDeChamada()) {
+      if (antigas.get(l) > 0) antigas.set(l, antigas.get(l) - 1);
+      else novos.add(l.match(/\[([^\]]*)\]/)[1].trim());
+    }
+    if (novos.size > 1) return recusa('O PABX mostra mais de um número novo e não dá para saber qual é o desta ligação.');
+    const [doHistorico] = novos;
+    const noCampo = noCampoDoNumero();
+    const campoNovo = noCampo && (noCampo !== passado.campo || /\p{L}/u.test(noCampo)) ? noCampo : '';
+    const digitos = (v) => v.replace(/\D/g, '');
+    if (campoNovo && doHistorico !== undefined && !/\p{L}/u.test(campoNovo) && digitos(campoNovo) !== digitos(doHistorico)) {
+      return recusa('O campo e o histórico do PABX mostram números diferentes.');
+    }
+
+    const bruto = campoNovo || doHistorico || '';
+    if (/\p{L}/u.test(bruto)) return recusa(`O PABX não mostra um número de telefone ("${bruto.slice(0, 40)}").`);
+    const numero = digitos(bruto);
+    if (!numero) return recusa('O PABX não mostra o número desta ligação.');
+    if (/^(\d)\1+$/.test(numero)) return recusa(`Número inválido no PABX (${bruto.slice(0, 40)}).`);
+    return { ok: true, numero };
   }
 
   function clicar(nome) {
@@ -109,7 +178,7 @@
   const ATALHOS = {
     pabxCampo: () => { const c = campo(); if (c) { c.focus(); c.select(); } },
     pabxTransferir: () => { if (campo()?.value.trim()) clicar('TRANSFERIR'); },
-    pabxCopiar: copiar,
+    pabxCopiar: () => enviar({ type: 'CAPI_PABX_ACAO', acao: 'pabxCopiar' }), // o background leva ao SADE
     pabxDisponivel: () => { if (['LOGIN', 'INDISPONIVEL', 'PAUSA'].includes(lerEstado())) ficarDisponivel(); },
     pabxDesligar: () => { // duas vezes, para não derrubar uma emergência sem querer
       if (Date.now() - confirmarDesligar < 1500) { confirmarDesligar = 0; return clicar('DESLIGAR'); }
@@ -124,12 +193,15 @@
     e.preventDefault();
     executar(id);
   }, true);
-  chrome.runtime.onMessage.addListener((m) => { if (m?.type === 'CAPI_PABX_CMD') executar(m.acao); });
+  chrome.runtime.onMessage.addListener((m, _s, responder) => {
+    if (m?.type === 'CAPI_PABX_CMD') executar(m.acao);
+    if (m?.type === 'CAPI_PABX_NUMERO') responder(numeroDaChamadaAtual());
+  });
 
   let anterior = '';
   let perdida = false;
   function verificar() {
-    const estado = lerEstado();
+    const estado = acompanhar();
     if (!estado || estado === anterior) return;
     // Perdida = tocou e caiu para indisponível sem passar por "Atendendo".
     if (estado === 'INDISPONIVEL') perdida = true; // só some quando voltar a ficar disponível
@@ -140,11 +212,14 @@
       avisar('🦫 Você está INDISPONÍVEL no PABX!', { alerta: true, ms: 0, acoes: [['Voltar a ficar disponível', ficarDisponivel]] });
     } else if (estado === 'CHAMADA' || estado === 'ATENDENDO') {
       avisar(`${estado === 'CHAMADA' ? '📞 Chamada' : '🎧 Atendendo'}${s ? ` · ${[s.fila, s.numero || 'número privado'].filter(Boolean).join(' · ')}` : ''}`,
-        { ms: 6000, acoes: s?.numero ? [['Copiar número (Alt+C)', copiar]] : [] });
+        { ms: 6000, acoes: s?.numero ? [['Copiar número', copiar]] : [] });
     } else if (estado === 'LOGIN') {
       avisar('Você ainda não está logado. Clique em DISPONÍVEL (Alt+L).', { ms: 8000 });
     } else caixa.hidden = true;
     try { chrome.runtime.sendMessage({ type: 'CAPI_PABX', estado, perdida }, () => void chrome.runtime.lastError); } catch (_) {}
   }
+  // Também reage às mudanças da tela: com a aba escondida o Chrome atrasa o relógio e o fim de uma ligação passaria batido.
+  new MutationObserver(acompanhar).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true });
+  acompanhar();
   chrome.storage.local.get('capi_pabx', (d) => { perdida = Boolean(d.capi_pabx?.perdida); setInterval(verificar, 700); });
 })();
