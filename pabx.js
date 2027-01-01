@@ -94,8 +94,9 @@
   async function copiar() {
     const s = numeroDaChamadaAtual();
     if (!s.ok) return avisar(s.error.replace('enviado', 'copiado'), { ms: 8000 });
-    try { await navigator.clipboard.writeText(s.numero); avisar(`Número ${s.numero} copiado.`); }
-    catch (_) { avisar(`Não consegui copiar. Número: ${s.numero}`, { ms: 8000 }); }
+    const telefone = capiFormatarTelefone(s.numero); // já no formato para colar no SADE
+    try { await navigator.clipboard.writeText(telefone); avisar(`Número ${telefone} copiado.`); }
+    catch (_) { avisar(`Não consegui copiar. Número: ${telefone}`, { ms: 8000 }); }
   }
 
   // SÓ o número da ligação ATUAL, nunca o de outra: o que já estava na tela quando a ligação anterior

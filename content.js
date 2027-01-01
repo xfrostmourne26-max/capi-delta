@@ -1598,7 +1598,8 @@
 
   async function preencherContato(numero) {
     await storagePronto;
-    const falha = (motivo) => ({ ok: false, error: `${motivo} Número: ${numero}` });
+    const telefone = capiFormatarTelefone(numero);
+    const falha = (motivo) => ({ ok: false, error: `${motivo} Número: ${telefone}` });
     if (meuSistema !== 'sade') return falha('Esta aba não está reconhecida como SADE.');
     autoDetectSadeFields();
     let el = queryElementByDescriptor(bindings.contato);
@@ -1608,13 +1609,14 @@
 
     const digitos = (v) => String(v || '').replace(/\D/g, '');
     const anterior = el.value;
-    if (digitos(anterior) === numero) return { ok: true, note: `O número ${numero} já está no CONTATO do SADE.` };
+    if (anterior.trim() === telefone) return { ok: true, note: `O número ${telefone} já está no CONTATO do SADE.` };
 
     const foco = focoAtual();
-    const conferir = async (valor) => { await new Promise((r) => setTimeout(r, 200)); return digitos(el.value) === valor; }; // as máscaras agem logo depois
-    // Se o número inteiro não couber na máscara do campo, tenta sem o zero de discagem do começo.
+    const conferir = async (valor) => { await new Promise((r) => setTimeout(r, 200)); return digitos(el.value) === digitos(valor); }; // as máscaras agem logo depois
+    // Se o campo não aceitar o formato (só números ou limite curto), tenta só os dígitos, com e sem zero no começo.
+    const soDigitos = digitos(telefone);
     let gravado = '';
-    for (const valor of new Set([numero, numero.replace(/^0+/, '')])) {
+    for (const valor of new Set([telefone, soDigitos, soDigitos.replace(/^0+/, '')])) {
       if (el.maxLength > 0 && valor.length > el.maxLength) continue;
       definirValorSemFoco(el, valor);
       if (!(await conferir(valor))) {
@@ -1629,7 +1631,8 @@
       if (foco.tagName === 'BODY') el.blur(); else foco.focus({ preventScroll: true });
     }
     if (!gravado) return falha('O campo CONTATO do SADE não aceitou o número.');
-    return { ok: true, note: `Número ${gravado} enviado ao CONTATO do SADE.${anterior.trim() ? ` (antes: ${anterior.trim()})` : ''}` };
+    const semFormato = gravado.startsWith('(') ? '' : ' Atenção: foi sem o formato (DDD), confira.';
+    return { ok: true, note: `Número ${gravado} enviado ao CONTATO do SADE.${semFormato}${anterior.trim() ? ` (antes: ${anterior.trim()})` : ''}` };
   }
 
   /* ------------------------------------------------------------------ */

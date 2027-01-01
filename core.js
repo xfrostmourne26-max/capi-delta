@@ -170,6 +170,17 @@ function capiMatchFAQ(rawText) {
   return null;
 }
 
+// Telefone no formato que o SADE espera: (41) 99999-0000 ou (41) 3333-0000, sem o zero de discagem nem o +55.
+// O que não for DDD + número (sem DDD, 0800, ramal) volta só com os dígitos, como veio: o Capi não inventa DDD.
+function capiFormatarTelefone(numero) {
+  const original = String(numero || '').replace(/\D/g, '');
+  if (/^0[3589]00/.test(original)) return original;
+  let d = original.replace(/^0+/, '');
+  if (d.length >= 12 && d.startsWith('55')) d = d.slice(2); // só com 12+ dígitos: 55 também é DDD
+  const m = d.match(/^([1-9]{2})(9\d{4}|[2-9]\d{3})(\d{4})$/);
+  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : original;
+}
+
 /* ------------------------------------------------------------------ */
 /* Atalhos / Keybindings                                               */
 /* ------------------------------------------------------------------ */
