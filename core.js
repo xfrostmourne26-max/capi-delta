@@ -188,7 +188,7 @@ function capiFormatarTelefone(numero) {
 const CAPI_SHORTCUT_STORAGE_KEY = 'capi_shortcuts_v1';
 
 const CAPI_SHORTCUT_DEFINITIONS = [
-  { id: 'pabxDisponivel', label: '☎️ PABX · Ficar disponível / voltar a logar', description: 'Funciona em qualquer aba; o Capi foca a janela do PABX.', defaultBinding: { alt: true, shift: false, ctrl: false, meta: false, code: 'KeyL', key: 'L' } },
+  { id: 'pabxDisponivel', label: '☎️ PABX · Ficar disponível / voltar a logar', description: 'Funciona em qualquer aba; o Capi foca a janela do PABX.', defaultBinding: { alt: true, shift: false, ctrl: false, meta: false, code: 'KeyA', key: 'A' } },
   { id: 'pabxCopiar', label: '☎️ PABX · Enviar número para o CONTATO do SADE', description: 'Funciona em qualquer aba, sem sair de onde você está.', defaultBinding: { alt: true, shift: false, ctrl: false, meta: false, code: 'KeyC', key: 'C' } },
   { id: 'pabxCampo', label: '☎️ PABX · Ir ao campo de transferência', description: 'Funciona em qualquer aba; o Capi foca a janela do PABX.', defaultBinding: { alt: true, shift: false, ctrl: false, meta: false, code: 'KeyT', key: 'T' } },
   { id: 'pabxTransferir', label: '☎️ PABX · Transferir (com número no campo)', description: 'Funciona em qualquer aba; o Capi foca a janela do PABX.', defaultBinding: { alt: true, shift: false, ctrl: false, meta: false, code: 'Enter', key: 'Enter' } },

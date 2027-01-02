@@ -1,5 +1,5 @@
 // Avisos insistentes: repetem até o usuário ver a mensagem ou fazer o que ela pede.
-const CAPI_PABX_URL = 'https://pabxip.copom.pmpr.parana/*';
+const CAPI_PABX_URL = '*://pabxip.copom.pmpr.parana/*';
 const CAPI_REPETIR_MIN = { pabx: 1, msg: 2, pausas: 5 };
 
 async function capiMarcarLidas(filtro) {
@@ -40,19 +40,33 @@ chrome.alarms.get('capi-cobranca').then((a) => a || chrome.alarms.create('capi-c
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'capi-cobranca') capiCobrar().catch((e) => console.warn('[Capi] cobrança:', e)); });
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg?.type !== 'CAPI_PABX' || !sender.tab?.url?.startsWith(CAPI_PABX_URL.slice(0, -1))) return false;
+  if (msg?.type !== 'CAPI_PABX' || !/^https?:\/\/pabxip\.copom\.pmpr\.parana[:/]/.test(sender.tab?.url || '')) return false;
   chrome.storage.local.get(['capi_cobrado']).then(async ({ capi_cobrado = {} }) => {
     if (!msg.perdida) await chrome.notifications.clear('capi-pabx-perdida');
     else delete capi_cobrado.pabx; // perdeu agora: avisa na hora
     await chrome.storage.local.set({ capi_pabx: { estado: msg.estado, perdida: msg.perdida, tabId: sender.tab.id }, capi_cobrado });
     await capiCobrar();
+    if (!msg.perdida && msg.estado !== 'CHAMADA') return;
     const win = await chrome.windows.get(sender.tab.windowId).catch(() => null);
     if (win?.focused && sender.tab.active) return; // o aviso já aparece na própria tela do PABX
-    if (msg.perdida) await chrome.windows.update(sender.tab.windowId, { drawAttention: true });
-    else if (msg.estado === 'CHAMADA') await capiToast('📞 Chamada tocando no PABX!', 'pabx-chamada', { forcar: true, salvarNoChat: false });
+    await capiFocarPabx(sender.tab); // chamada tocando ou perdida: traz o PABX para a frente
+    if (msg.estado === 'CHAMADA') await capiToast('📞 Chamada tocando no PABX!', 'pabx-chamada', { forcar: true, salvarNoChat: false });
   });
   return false;
 });
+
+async function capiFocarPabx(aba) {
+  if (!aba) {
+    const abas = await chrome.tabs.query({ url: CAPI_PABX_URL });
+    const { capi_pabx } = await chrome.storage.local.get('capi_pabx');
+    aba = abas.find((t) => t.id === capi_pabx?.tabId) || abas[0];
+  }
+  if (!aba) return null;
+  await chrome.tabs.update(aba.id, { active: true });
+  const win = await chrome.windows.get(aba.windowId);
+  await chrome.windows.update(aba.windowId, { focused: true, drawAttention: true, ...(win.state === 'minimized' && { state: 'normal' }) });
+  return aba;
+}
 
 // Alt+C: lê o número no PABX e escreve no CONTATO do SADE, sem trocar de aba nem de janela.
 async function capiLerNumeroPabx() {
@@ -78,10 +92,11 @@ async function capiAbaDoSade(origemTabId) {
   return lista[0]?.tab || null;
 }
 
-async function capiPabxParaSade(origemTabId) {
+async function capiPabxParaSade(origemTabId, aoLer) {
   let sade = null;
   const levar = async () => {
     const lido = await capiLerNumeroPabx();
+    aoLer?.(lido);
     if (!lido.ok) return lido;
     sade = await capiAbaDoSade(origemTabId);
     if (!sade) return { ok: false, error: `Não encontrei a aba do SADE aberta. Número: ${lido.numero}` };
@@ -91,21 +106,28 @@ async function capiPabxParaSade(origemTabId) {
   };
   const r = await levar().catch((e) => ({ ok: false, error: `Não consegui enviar o número ao SADE (${e?.message || e}).` }));
   // O aviso sai onde o atalho foi usado e também no SADE (podem estar em telas diferentes).
+  aoLer?.(r); // se falhou antes de ler, libera quem está esperando
   for (const id of new Set([origemTabId, sade?.id])) {
     if (typeof id === 'number') chrome.tabs.sendMessage(id, { type: 'CAPI_AVISO', texto: r.ok ? r.note : `⚠ ${r.error}` }, { frameId: 0 }).catch(() => {});
   }
 }
 
-async function capiPabxAcao(acao, origemTabId) {
-  if (acao === 'pabxCopiar') return capiPabxParaSade(origemTabId);
-  const [aba] = await chrome.tabs.query({ url: CAPI_PABX_URL });
-  if (!aba) return;
-  const win = await chrome.windows.get(aba.windowId);
-  await chrome.windows.update(aba.windowId, win.state === 'minimized' ? { focused: true, state: 'normal' } : { focused: true });
-  await chrome.tabs.update(aba.id, { active: true });
-  setTimeout(() => chrome.tabs.sendMessage(aba.id, { type: 'CAPI_PABX_CMD', acao }).catch(() => {}), 250);
+async function capiPabxAcao(acao, origemTabId, aoLer) {
+  if (acao === 'pabxCopiar') return capiPabxParaSade(origemTabId, aoLer);
+  const aba = await capiFocarPabx();
+  if (!aba) return capiToast('Não encontrei o PABX aberto neste navegador.', 'pabx-fechado', { forcar: true, salvarNoChat: false });
+  const enviar = () => chrome.tabs.sendMessage(aba.id, { type: 'CAPI_PABX_CMD', acao });
+  setTimeout(() => enviar().catch(async () => { // PABX aberto antes da atualização do Capi: religa e repete
+    if (await ensureContentScriptReady(aba.id)) await enviar().catch(() => {});
+  }), 200);
 }
-chrome.runtime.onMessage.addListener((msg, sender) => { if (msg?.type === 'CAPI_PABX_ACAO') capiPabxAcao(msg.acao, sender.tab?.id); return false; });
+chrome.runtime.onMessage.addListener((msg, sender, responder) => {
+  if (msg?.type !== 'CAPI_PABX_ACAO') return false;
+  if (msg.acao !== 'pabxCopiar') { capiPabxAcao(msg.acao, sender.tab?.id); return false; }
+  let respondido = false;
+  capiPabxAcao(msg.acao, sender.tab?.id, (r) => { if (!respondido) { respondido = true; responder({ numero: r.numero }); } });
+  return true;
+});
 chrome.commands.onCommand.addListener((cmd, tab) => { if (cmd.startsWith('pabx')) capiPabxAcao(cmd, tab?.id); });
 
 chrome.notifications.onClicked.addListener(async (id) => {
@@ -116,7 +138,6 @@ chrome.notifications.onClicked.addListener(async (id) => {
     await chrome.storage.local.set({ capi_teams_unread: capi_teams_unread.filter((p) => p.sourceId !== fonte) });
   }
   if (id === 'capi-pabx-perdida') {
-    const [aba] = await chrome.tabs.query({ url: CAPI_PABX_URL });
-    if (aba) { await chrome.windows.update(aba.windowId, { focused: true }); await chrome.tabs.update(aba.id, { active: true }); }
+    await capiFocarPabx();
   }
 });

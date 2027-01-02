@@ -1,14 +1,26 @@
 // Capi no PABX (painel do agente): acompanha o estado do operador e dá atalhos de atendimento.
 (() => {
-  if (window.__capiPabx) return;
-  window.__capiPabx = true;
+  // Depois de uma atualização o script antigo fica "órfão": só bloqueia a reinjeção se ainda estiver vivo.
+  if (typeof window.__capiPabx === 'function' && window.__capiPabx()) return;
+  window.__capiPabx = () => Boolean(chrome.runtime?.id);
+
+  // O PABX costuma ser http (sem navigator.clipboard): usa a cópia antiga como reserva.
+  async function copiarTexto(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch (_) {}
+    const foco = document.activeElement;
+    const a = Object.assign(document.createElement('textarea'), { value: t });
+    document.documentElement.appendChild(a); a.select();
+    const ok = document.execCommand('copy');
+    a.remove(); foco?.focus?.();
+    return ok;
+  }
 
   let teclas = {};
   const carregar = () => capiLoadShortcuts().then((m) => { teclas = m; });
   carregar();
   chrome.storage.onChanged.addListener((c) => { if (c.capi_shortcuts_v1) carregar(); });
   const acaoDaTecla = (e) => Object.keys(teclas).find((id) => id.startsWith('pabx') && capiMatchesEvent(e, teclas[id]));
-  const enviar = (msg) => { try { chrome.runtime.sendMessage(msg, () => void chrome.runtime.lastError); } catch (_) {} };
+  const enviar = (msg, fim) => { try { chrome.runtime.sendMessage(msg, (r) => { void chrome.runtime.lastError; fim?.(r); }); } catch (_) {} };
 
   // Fora do PABX: repassa os atalhos e mantém o alerta de INDISPONÍVEL preso na tela.
   if (location.hostname !== 'pabxip.copom.pmpr.parana') {
@@ -30,10 +42,11 @@
     chrome.storage.local.get('capi_pabx', (d) => pintar(d.capi_pabx));
     chrome.storage.onChanged.addListener((c) => { if (c.capi_pabx) pintar(c.capi_pabx.newValue); });
     document.addEventListener('keydown', (e) => {
-      const acao = !e.repeat && pabx?.estado && acaoDaTecla(e);
+      const acao = e.isTrusted && !e.repeat && acaoDaTecla(e);
       if (!acao) return;
       e.preventDefault();
-      enviar({ type: 'CAPI_PABX_ACAO', acao });
+      e.stopImmediatePropagation();
+      enviar({ type: 'CAPI_PABX_ACAO', acao }, (r) => { if (r?.numero) copiarTexto(capiFormatarTelefone(r.numero)); });
     }, true);
     return;
   }
@@ -95,8 +108,8 @@
     const s = numeroDaChamadaAtual();
     if (!s.ok) return avisar(s.error.replace('enviado', 'copiado'), { ms: 8000 });
     const telefone = capiFormatarTelefone(s.numero); // já no formato para colar no SADE
-    try { await navigator.clipboard.writeText(telefone); avisar(`Número ${telefone} copiado.`); }
-    catch (_) { avisar(`Não consegui copiar. Número: ${telefone}`, { ms: 8000 }); }
+    if (await copiarTexto(telefone)) avisar(`Número ${telefone} copiado.`);
+    else avisar(`Não consegui copiar. Número: ${telefone}`, { ms: 8000 });
   }
 
   // SÓ o número da ligação ATUAL, nunca o de outra: o que já estava na tela quando a ligação anterior
@@ -179,7 +192,7 @@
   const ATALHOS = {
     pabxCampo: () => { const c = campo(); if (c) { c.focus(); c.select(); } },
     pabxTransferir: () => { if (campo()?.value.trim()) clicar('TRANSFERIR'); },
-    pabxCopiar: () => enviar({ type: 'CAPI_PABX_ACAO', acao: 'pabxCopiar' }), // o background leva ao SADE
+    pabxCopiar: () => { copiar(); enviar({ type: 'CAPI_PABX_ACAO', acao: 'pabxCopiar' }); }, // copia e leva ao SADE
     pabxDisponivel: () => { if (['LOGIN', 'INDISPONIVEL', 'PAUSA'].includes(lerEstado())) ficarDisponivel(); },
     pabxDesligar: () => { // duas vezes, para não derrubar uma emergência sem querer
       if (Date.now() - confirmarDesligar < 1500) { confirmarDesligar = 0; return clicar('DESLIGAR'); }
@@ -187,11 +200,15 @@
       avisar('Repita o atalho para DESLIGAR.', { alerta: true, ms: 1500 });
     }
   };
-  const executar = (id) => { if (lerEstado()) ATALHOS[id]?.(); };
+  const executar = (id) => {
+    if (id !== 'pabxCampo' && !lerEstado()) return avisar('Não consegui ler o estado do PABX. Recarregue a página (F5).', { ms: 6000 });
+    ATALHOS[id]?.();
+  };
   document.addEventListener('keydown', (e) => {
     const id = !e.repeat && acaoDaTecla(e);
-    if (!id || !lerEstado()) return;
+    if (!id) return;
     e.preventDefault();
+    e.stopImmediatePropagation();
     executar(id);
   }, true);
   chrome.runtime.onMessage.addListener((m, _s, responder) => {
@@ -199,14 +216,22 @@
     if (m?.type === 'CAPI_PABX_NUMERO') responder(numeroDaChamadaAtual());
   });
 
+  let iniciado = false;
   let anterior = '';
   let perdida = false;
+  let autoVoltar = false; // preferência: desligada por padrão
+  chrome.storage.local.get('capi_auto_disponivel', (d) => { autoVoltar = d.capi_auto_disponivel === true; });
+  chrome.storage.onChanged.addListener((c) => { if (c.capi_auto_disponivel) autoVoltar = c.capi_auto_disponivel.newValue === true; });
   function verificar() {
     const estado = acompanhar();
     if (!estado || estado === anterior) return;
     // Perdida = tocou e caiu para indisponível sem passar por "Atendendo".
     if (estado === 'INDISPONIVEL') perdida = true; // só some quando voltar a ficar disponível
     if (['DISPONIVEL', 'CHAMADA', 'ATENDENDO', 'PAUSA'].includes(estado)) perdida = false;
+    // Só depois de ligação perdida (tocando -> indisponível), nunca numa indisponibilidade escolhida.
+    if (autoVoltar && anterior === 'CHAMADA' && estado === 'INDISPONIVEL') {
+      setTimeout(() => { if (autoVoltar && lerEstado() === 'INDISPONIVEL') ficarDisponivel(); }, 1500);
+    }
     anterior = estado;
     const s = solicitante();
     if (perdida) {
@@ -215,12 +240,12 @@
       avisar(`${estado === 'CHAMADA' ? '📞 Chamada' : '🎧 Atendendo'}${s ? ` · ${[s.fila, s.numero || 'número privado'].filter(Boolean).join(' · ')}` : ''}`,
         { ms: 6000, acoes: s?.numero ? [['Copiar número', copiar]] : [] });
     } else if (estado === 'LOGIN') {
-      avisar('Você ainda não está logado. Clique em DISPONÍVEL (Alt+L).', { ms: 8000 });
+      avisar('Você ainda não está logado. Clique em DISPONÍVEL (Alt+A).', { ms: 8000 });
     } else caixa.hidden = true;
     try { chrome.runtime.sendMessage({ type: 'CAPI_PABX', estado, perdida }, () => void chrome.runtime.lastError); } catch (_) {}
   }
   // Também reage às mudanças da tela: com a aba escondida o Chrome atrasa o relógio e o fim de uma ligação passaria batido.
-  new MutationObserver(acompanhar).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true });
+  new MutationObserver(() => { acompanhar(); if (iniciado) verificar(); }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true });
   acompanhar();
-  chrome.storage.local.get('capi_pabx', (d) => { perdida = Boolean(d.capi_pabx?.perdida); setInterval(verificar, 700); });
+  chrome.storage.local.get('capi_pabx', (d) => { perdida = Boolean(d.capi_pabx?.perdida); iniciado = true; setInterval(verificar, 700); });
 })();

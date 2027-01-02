@@ -611,6 +611,9 @@ function salvarPrefsCapi() {
   chrome.storage.local.set({ capi_prefs: { bolinha: prefBolinha.value, baloes: prefBaloes.checked, falar: document.getElementById('pref-falar').checked, social: document.getElementById('pref-social').checked } });
 }
 prefBolinha.addEventListener('change', salvarPrefsCapi);
+const prefAuto = document.getElementById('pref-auto-disponivel');
+chrome.storage.local.get('capi_auto_disponivel', (d) => { prefAuto.checked = d.capi_auto_disponivel === true; });
+prefAuto.addEventListener('change', () => chrome.storage.local.set({ capi_auto_disponivel: prefAuto.checked }));
 document.getElementById('pref-social').addEventListener('change', salvarPrefsCapi);
 prefBaloes.addEventListener('change', salvarPrefsCapi);
 

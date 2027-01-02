@@ -1596,6 +1596,26 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  // O SADE só aplica a máscara quando alguém interage com o campo: entra, aperta Enter e sai, como o operador faria.
+  async function aplicarMascara(el) {
+    const win = el.ownerDocument.defaultView;
+    const crua = el.value;
+    const esperar = () => new Promise((r) => setTimeout(r, 150));
+    const foco = (tipo, borbulha) => el.dispatchEvent(new win.FocusEvent(tipo, { bubbles: borbulha }));
+    const tecla = (tipo) => el.dispatchEvent(new win.KeyboardEvent(tipo, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+    const sair = () => { el.blur(); foco('blur', false); foco('focusout', true); };
+    const entrar = () => { el.focus({ preventScroll: true }); foco('focus', false); foco('focusin', true); };
+
+    entrar(); sair();
+    await esperar();
+    if (el.value !== crua) return;
+    entrar(); // máscara que só age com tecla
+    for (const tipo of ['keydown', 'keypress', 'keyup']) tecla(tipo);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    sair();
+    await esperar();
+  }
+
   async function preencherContato(numero) {
     await storagePronto;
     const telefone = capiFormatarTelefone(numero);
@@ -1609,7 +1629,8 @@
 
     const digitos = (v) => String(v || '').replace(/\D/g, '');
     const anterior = el.value;
-    if (anterior.trim() === telefone) return { ok: true, note: `O número ${telefone} já está no CONTATO do SADE.` };
+    if (digitos(anterior) === digitos(telefone)) await aplicarMascara(el);
+    if (digitos(el.value) === digitos(telefone) && el.value.startsWith('(')) return { ok: true, note: `O número ${el.value} já está no CONTATO do SADE.` };
 
     const foco = focoAtual();
     const conferir = async (valor) => { await new Promise((r) => setTimeout(r, 200)); return digitos(el.value) === digitos(valor); }; // as máscaras agem logo depois
@@ -1627,12 +1648,14 @@
       break;
     }
     if (!gravado && el.value !== anterior) definirValorSemFoco(el, anterior); // nunca deixa um número pela metade
-    if (foco && foco !== el && focoAtual() === el) {
-      if (foco.tagName === 'BODY') el.blur(); else foco.focus({ preventScroll: true });
+    if (gravado) {
+      await aplicarMascara(el);
+      if (digitos(el.value) !== digitos(gravado)) definirValorSemFoco(el, gravado); // a máscara não pode perder dígitos
     }
+    if (foco && foco !== el && foco.tagName !== 'BODY' && focoAtual() !== foco) foco.focus({ preventScroll: true });
     if (!gravado) return falha('O campo CONTATO do SADE não aceitou o número.');
-    const semFormato = gravado.startsWith('(') ? '' : ' Atenção: foi sem o formato (DDD), confira.';
-    return { ok: true, note: `Número ${gravado} enviado ao CONTATO do SADE.${semFormato}${anterior.trim() ? ` (antes: ${anterior.trim()})` : ''}` };
+    const semFormato = el.value.startsWith('(') ? '' : ' Atenção: foi sem o formato (DDD), confira.';
+    return { ok: true, note: `Número ${el.value} enviado ao CONTATO do SADE.${semFormato}${anterior.trim() ? ` (antes: ${anterior.trim()})` : ''}` };
   }
 
   /* ------------------------------------------------------------------ */
@@ -2451,13 +2474,10 @@
     for (const def of Shortcuts.DEFINITIONS) {
       const binding = shortcutsMap[def.id];
       if (Shortcuts.matchesEvent(e, binding)) {
+        if (def.id.startsWith('pabx')) return; // quem trata é o pabx.js: não pode parar o evento aqui
         e.preventDefault();
         e.stopPropagation();
         if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-        if (def.id === 'pabxCopiar') { // telefone do PABX -> CONTATO do SADE; só tecla de verdade, não simulada pela página
-          if (e.isTrusted && !e.repeat) chrome.runtime.sendMessage({ type: 'CAPI_PABX_ACAO', acao: def.id }, () => void chrome.runtime.lastError);
-          return;
-        }
         executeShortcutAction(def.id);
         return;
       }

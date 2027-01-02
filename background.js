@@ -117,7 +117,7 @@ async function ensureContentScriptReady(tabId) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!abaScriptavel(tab)) return false;
 
-  const files = ['core.js', 'content.js', 'radial.js', 'floating.js']; // floating.js = bolinha + atalho do chat
+  const files = ['core.js', 'content.js', 'radial.js', 'floating.js', 'pabx.js']; // floating.js = bolinha + atalho do chat
   try {
     await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
   } catch (_) {
